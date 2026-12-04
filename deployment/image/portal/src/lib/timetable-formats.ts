@@ -3,9 +3,11 @@
  * Every format is made from the same ExportDoc: the rows of exportRecords (lined up with COLUMNS) and, for one room, instructor, subject
  * or student group, its week laid out exactly as the Timetable page lays it out. CSV and calendar files are in timetable-export.ts.
  */
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import {
-  AlignmentType, Document, Footer, Header, PageNumber, PageOrientation, Packer, Paragraph, ShadingType, Table, TableCell, TableRow, TextRun,
-  WidthType,
+  AlignmentType, Document, Footer, Header, ImageRun, PageNumber, PageOrientation, Packer, Paragraph, ShadingType, Table, TableCell, TableLayoutType, TableRow,
+  TextRun, WidthType,
 } from "docx";
 import ExcelJS from "exceljs";
 import PDFDocument from "pdfkit";
@@ -19,6 +21,19 @@ export type ExportDoc = {
   records: Value[][];         // lined up with COLUMNS
   week: { days: string[]; blocks: Block[]; lo: number; hi: number } | null;   // only for one room, instructor, subject or group
 };
+
+/**
+ * Newman University's own logo (public/newman-logo.png, 221 x 152, as on the sign-in page), at the top of every PDF page and of the Excel
+ * and Word files. Read once; if it is ever missing the files are made without it.
+ */
+let logoBytes: Buffer | null | undefined;
+export function logo(): Buffer | null {
+  if (logoBytes === undefined) {
+    try { logoBytes = readFileSync(path.join(process.cwd(), "public", "newman-logo.png")); } catch { logoBytes = null; }
+  }
+  return logoBytes;
+}
+const LOGO_RATIO = 221 / 152;
 
 const subtitle = (d: ExportDoc) => [d.scope ?? "Whole timetable", `${d.records.length} section${d.records.length === 1 ? "" : "s"}`, d.generated].join("  ·  ");
 const text = (v: Value) => (v == null ? "" : String(v));
@@ -44,10 +59,18 @@ export async function toXlsx(d: ExportDoc): Promise<Buffer> {
     views: [{ state: "frozen", ySplit: 4 }],
     pageSetup: { orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0 },
   });
-  ws.addRow([d.title]).font = { bold: true, size: 14 };
-  ws.addRow([subtitle(d)]).font = { color: { argb: "FF5B6475" } };
-  ws.addRow([]);
-  const head = ws.addRow([...COLUMNS]);
+  const img = logo();
+  const at = img ? 2 : 1;   // with the logo in column A, the title starts in column B
+  const r1 = ws.getRow(1), r2 = ws.getRow(2);
+  r1.getCell(at).value = d.title; r1.getCell(at).font = { bold: true, size: 14 };
+  r2.getCell(at).value = subtitle(d); r2.getCell(at).font = { color: { argb: "FF5B6475" } };
+  if (img) {
+    r1.height = 26; r2.height = 22;
+    const id = wb.addImage({ buffer: img as unknown as ExcelJS.Buffer, extension: "png" });
+    ws.addImage(id, { tl: { col: 0.1, row: 0.1 }, ext: { width: Math.round(46 * LOGO_RATIO), height: 46 }, editAs: "oneCell" });
+  }
+  const head = ws.getRow(4);
+  head.values = [...COLUMNS];
   head.font = { bold: true, color: { argb: "FFFFFFFF" } };
   head.eachCell((c) => { c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF11204B" } }; c.alignment = { vertical: "middle" }; });
   for (const r of d.records) ws.addRow(r.map((v) => (v == null ? "" : v)));
@@ -64,8 +87,11 @@ const cellPara = (s: string, bold = false) => new Paragraph({ children: [new Tex
 
 /** Landscape, a title and what it shows, then one table (its header repeats on every page), page numbers at the foot. */
 export async function toDocx(d: ExportDoc): Promise<Buffer> {
+  // exact widths in twips (US Letter landscape, 0.5" margins: 11" - 1" = 14400): viewers other than Word ignore percentages and squeeze
+  // every column to the width of one letter
   const total = PRINT_WEIGHT.reduce((a, b) => a + b, 0);
-  const width = (i: number) => ({ size: Math.round((PRINT_WEIGHT[i] / total) * 100), type: WidthType.PERCENTAGE });
+  const cols = PRINT_WEIGHT.map((w) => Math.floor((w / total) * 14400));
+  const width = (i: number) => ({ size: cols[i], type: WidthType.DXA });
   const header = new TableRow({
     tableHeader: true,
     children: PRINT.map((c, i) => new TableCell({ width: width(i), shading: { type: ShadingType.CLEAR, color: "auto", fill: "11204B" },
@@ -85,10 +111,11 @@ export async function toDocx(d: ExportDoc): Promise<Buffer> {
       headers: { default: new Header({ children: [new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun({ text: "Ask Digi · Course scheduling", size: 16, color: "5B6475" })] })] }) },
       footers: { default: new Footer({ children: [new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ children: ["Page ", PageNumber.CURRENT, " of ", PageNumber.TOTAL_PAGES], size: 16, color: "5B6475" })] })] }) },
       children: [
+        ...(logo() ? [new Paragraph({ spacing: { after: 120 }, children: [new ImageRun({ type: "png", data: logo()!, transformation: { width: Math.round(48 * LOGO_RATIO), height: 48 }, altText: { name: "Newman University", description: "Newman University logo", title: "Newman University" } })] })] : []),
         new Paragraph({ children: [new TextRun({ text: d.title, bold: true, size: 32, font: "Calibri" })] }),
         new Paragraph({ spacing: { after: 200 }, children: [new TextRun({ text: subtitle(d), size: 18, color: "5B6475", font: "Calibri" })] }),
         d.records.length
-          ? new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows: [header, ...rows] })
+          ? new Table({ width: { size: 14400, type: WidthType.DXA }, columnWidths: cols, layout: TableLayoutType.FIXED, rows: [header, ...rows] })
           : new Paragraph({ children: [new TextRun({ text: "No sections in this view." })] }),
       ],
     }],
@@ -102,10 +129,20 @@ const INK = "#11204B", MUTED = "#5B6475", LINE = "#D8DEEA", FILL = "#EEF1F6", CL
 const M = 36;                      // page margin (pt)
 const W = 792 - 2 * M, H = 612 - 2 * M;   // US Letter, landscape
 
+// The logo is embedded in the file once and drawn on every page: pdfkit's openImage gives an image doc.image takes again without
+// embedding it twice (both are in pdfkit; @types/pdfkit lists neither the method nor that doc.image takes its result).
+type PdfImage = { readonly label: string };
+const pdfLogo = new WeakMap<PDFKit.PDFDocument, PdfImage | null>();
+const openImage = (doc: PDFKit.PDFDocument, b: Buffer) => (doc as unknown as { openImage(src: Buffer): PdfImage }).openImage(b);
+
 function pageHeader(doc: PDFKit.PDFDocument, d: ExportDoc) {
-  doc.font("Helvetica-Bold").fontSize(15).fillColor(INK).text(d.title, M, M, { width: W, lineBreak: false });
-  doc.font("Helvetica").fontSize(8.5).fillColor(MUTED).text(subtitle(d), M, M + 20, { width: W, lineBreak: false });
-  return M + 40;
+  if (!pdfLogo.has(doc)) { const b = logo(); pdfLogo.set(doc, b ? openImage(doc, b) : null); }
+  const img = pdfLogo.get(doc);
+  const lh = 34, lw = img ? lh * LOGO_RATIO : 0, x = img ? M + lw + 10 : M;
+  if (img) doc.image(img as unknown as Buffer, M, M - 2, { height: lh });
+  doc.font("Helvetica-Bold").fontSize(15).fillColor(INK).text(d.title, x, M, { width: M + W - x, lineBreak: false });
+  doc.font("Helvetica").fontSize(8.5).fillColor(MUTED).text(subtitle(d), x, M + 20, { width: M + W - x, lineBreak: false });
+  return M + 42;
 }
 
 /** The week, as on the Timetable page: a column per day, hours down the side, a box per class (side by side when they overlap). */

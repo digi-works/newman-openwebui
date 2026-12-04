@@ -12,7 +12,7 @@ const nextConfig: NextConfig = {
   // built-in fonts (Helvetica) from its own data folder at run time, so that folder is copied into the standalone image with the route.
   serverExternalPackages: ["pdfkit", "exceljs"],
   outputFileTracingIncludes: {
-    "/api/scheduling/runs/\\[id\\]/export": ["./node_modules/pdfkit/js/data/**/*"],
+    "/api/scheduling/runs/\\[id\\]/export": ["./node_modules/pdfkit/js/data/**/*", "./public/newman-logo.png"],
   },
   // No "X-Powered-By: Next.js": responses do not say what the site is built with (QA DEF-08).
   poweredByHeader: false,

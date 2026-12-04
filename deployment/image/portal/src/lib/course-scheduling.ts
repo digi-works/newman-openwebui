@@ -126,7 +126,7 @@ export async function timetableFor(runId: number): Promise<{ rows: Meeting[]; gr
     pool().query(
       `select s.section_id, s.course_id, coalesce(src.course_title, s.course_id) as title, s.enrolled, s.seat_cap, s.delivery_mode, s.slot_kind,
               s.first_date, s.last_date, t.days, to_char(t.start_time, 'HH24:MI') as st, to_char(t.end_time, 'HH24:MI') as et,
-              a.room_id, r.room_type, f.name as instructor, a.reason, cs.combine_id
+              a.room_id, r.room_type, r.capacity as room_cap, 'capacity' = any(r.estimated) as room_cap_guessed, f.name as instructor, a.reason, cs.combine_id
          from course_scheduling.sections s
          left join course_scheduling.schedule_assignments a on a.section_id = s.section_id and a.run_id = $1
          left join course_scheduling.source_sections src on src.section_id = s.section_id
@@ -154,9 +154,9 @@ export async function timetableFor(runId: number): Promise<{ rows: Meeting[]; gr
     return null;
   };
   const rows: Meeting[] = secs.rows.map((r) => ({
-    id: r.section_id, course: r.course_id, title: r.title, days: r.days, start: r.st, end: r.et, room: r.room_id, roomType: r.room_type,
+    id: r.section_id, course: r.course_id, title: r.title, days: r.days, start: r.st, end: r.et, room: r.room_id, roomType: r.room_type, roomCap: r.room_cap ?? null, roomCapGuessed: !!r.room_cap_guessed,
     instructor: r.instructor, enrolled: r.enrolled, seats: r.seat_cap, mode: r.delivery_mode, needsTime: !!r.slot_kind,
-    half: half(r.first_date, r.last_date), together: r.combine_id, reason: r.reason && !PLAIN.has(r.reason) ? r.reason : null,
+    half: half(r.first_date, r.last_date), together: r.combine_id, reason: r.reason && !PLAIN.has(r.reason) ? r.reason : null, why: r.reason ?? null,
     problems: problems.get(r.section_id) ?? [], firstDate: ymd(r.first_date), lastDate: ymd(r.last_date),
   }));
   const groups: Record<string, { label: string; courses: string[] }> = {};
@@ -175,37 +175,79 @@ const MIME: Record<ExportFormat, string> = {
 };
 const VIEW_NAME: Record<View, string> = { room: "Room", instructor: "Instructor", subject: "Subject", group: "Student group" };
 
+type ExportSource = NonNullable<Awaited<ReturnType<typeof exportSource>>>;
+type ExportFile = { name: string; type: string; body: string | Buffer };
+export type ExportItem = { scope: "all" } | { scope: "view"; view: View; key: string };
+
+/** One file, made from a timetable already read. null = nothing in this timetable for that room, instructor, subject or group. */
+async function makeFile(src: ExportSource, format: ExportFormat, item: ExportItem, by?: string): Promise<ExportFile | null> {
+  let rows = src.rows, scope: string | null = null, scopeName = "";
+  if (item.scope === "view") {
+    rows = pick(src.rows, item.view, item.key, src.groups);
+    if (!rows.length) return null;
+    const what = item.view === "group" ? src.groups[item.key]?.label ?? item.key : item.key;
+    scope = `${VIEW_NAME[item.view]} ${what}`;
+    scopeName = what;
+  }
+  const name = `${baseName(src.label, scopeName)}.${format}`;
+  if (format === "csv") return { name, type: MIME.csv, body: toCsv(rows, src.base, ruleTitle) };
+  if (format === "ics") return { name, type: MIME.ics, body: toIcs(rows, scope ? `${scope} · ${src.label}` : src.label) };
+  const blocks = scope ? layout(rows) : [];
+  const [lo, hi] = hours(blocks);
+  const doc: ExportDoc = {
+    title: src.label, scope,
+    generated: `Exported ${campusTime(new Date())}${by ? ` by ${by}` : ""}`,
+    records: exportRecords(rows, src.base, ruleTitle),
+    week: scope ? { days: DAYS.filter((d) => (d !== "S" && d !== "U") || blocks.some((b) => b.day === d)), blocks, lo, hi } : null,
+  };
+  const body = format === "xlsx" ? await toXlsx(doc) : format === "docx" ? await toDocx(doc) : await toPdf(doc);
+  return { name, type: MIME[format], body };
+}
+
 /**
  * One timetable as a file to download, in any of the formats, either every section ("all") or what the Timetable page shows for one room,
  * instructor, subject or student group ("view"). A draft is compared with the timetable it was made from (the Changed columns).
  * null = no such timetable, or no such room/instructor/subject/group in it.
  */
 export async function exportTimetable(runId: number, q: { format: ExportFormat; scope: "all" | "view"; view?: View; key?: string; by?: string }):
-  Promise<{ name: string; type: string; body: string | Buffer } | null> {
+  Promise<ExportFile | null> {
+  if (q.scope === "view" && (!q.view || !q.key)) return null;
   const src = await exportSource(runId);
   if (!src) return null;
-  let rows = src.rows, scope: string | null = null, scopeName = "";
-  if (q.scope === "view") {
-    if (!q.view || !q.key) return null;
-    rows = pick(src.rows, q.view, q.key, src.groups);
-    if (!rows.length) return null;
-    const what = q.view === "group" ? src.groups[q.key]?.label ?? q.key : q.key;
-    scope = `${VIEW_NAME[q.view]} ${what}`;
-    scopeName = what;
+  return makeFile(src, q.format, q.scope === "view" ? { scope: "view", view: q.view!, key: q.key! } : { scope: "all" }, q.by);
+}
+
+export const MAX_EXPORT_FILES = 400;
+
+/**
+ * Several files at once: every chosen format for every chosen item (the whole timetable, or each room, instructor, subject or group
+ * ticked), from one read of the timetable. One file comes back as itself; more come back as one .zip.
+ * null = no such timetable, or none of the items has any section.
+ */
+export async function exportBundle(runId: number, q: { formats: ExportFormat[]; items: ExportItem[]; zipName: string; by?: string }):
+  Promise<ExportFile | null> {
+  const src = await exportSource(runId);
+  if (!src) return null;
+  const files: ExportFile[] = [];
+  for (const item of q.items) {
+    for (const format of q.formats) {
+      const f = await makeFile(src, format, item, q.by);
+      if (f) files.push(f);
+    }
   }
-  const name = `${baseName(src.label, scopeName)}.${q.format}`;
-  if (q.format === "csv") return { name, type: MIME.csv, body: toCsv(rows, src.base, ruleTitle) };
-  if (q.format === "ics") return { name, type: MIME.ics, body: toIcs(rows, scope ? `${scope} · ${src.label}` : src.label) };
-  const blocks = scope ? layout(rows) : [];
-  const [lo, hi] = hours(blocks);
-  const doc: ExportDoc = {
-    title: src.label, scope,
-    generated: `Exported ${campusTime(new Date())}${q.by ? ` by ${q.by}` : ""}`,
-    records: exportRecords(rows, src.base, ruleTitle),
-    week: scope ? { days: DAYS.filter((d) => (d !== "S" && d !== "U") || blocks.some((b) => b.day === d)), blocks, lo, hi } : null,
-  };
-  const body = q.format === "xlsx" ? await toXlsx(doc) : q.format === "docx" ? await toDocx(doc) : await toPdf(doc);
-  return { name, type: MIME[q.format], body };
+  if (!files.length) return null;
+  if (files.length === 1) return files[0];
+  const { default: JSZip } = await import("jszip");
+  const zip = new JSZip();
+  const used = new Set<string>();
+  for (const f of files) {
+    let name = f.name;
+    for (let n = 2; used.has(name); n++) name = f.name.replace(/(\.\w+)$/, `-${n}$1`);   // two keys with the same plain name
+    used.add(name);
+    zip.file(name, f.body);
+  }
+  const body = await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE", compressionOptions: { level: 6 } });
+  return { name: `${baseName(src.label, q.zipName)}.zip`, type: "application/zip", body };
 }
 
 /** A timetable as a CSV file for Excel (every section). Kept for the old download link; exportTimetable does every format. */

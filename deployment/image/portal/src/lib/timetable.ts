@@ -12,6 +12,8 @@ export type Meeting = {
   end: string | null;
   room: string | null;
   roomType: string | null;
+  roomCap?: number | null;       // seats in the room
+  roomCapGuessed?: boolean;      // the room's size is a guess until Newman sends real sizes
   instructor: string | null;
   enrolled: number | null;
   seats: number;
@@ -20,6 +22,7 @@ export type Meeting = {
   half: "first" | "second" | null;   // first or second 8 weeks; null = the whole term
   together: string | null;           // combine group: taught together as one class
   reason: string | null;             // what the solver did with it, in a draft
+  why?: string | null;               // the reason as stored, plain ones too ("Kept as run."), for the details panel
   problems: { rule: string; basis: string }[];   // hard findings on this section
   firstDate?: string | null;   // YYYY-MM-DD the section first meets (for calendar exports)
   lastDate?: string | null;    // YYYY-MM-DD it last meets
@@ -47,7 +50,10 @@ export function options(rows: Meeting[], view: View, groups: Record<string, { la
     for (const r of rows) add(view === "room" ? r.room : view === "instructor" ? r.instructor : subjectOf(r.course));
   }
   const label = (k: string) => (view === "group" ? groups[k]?.label ?? k : k);
-  return [...count.entries()].filter(([, n]) => n > 0).map(([value, n]) => ({ value, label: label(value), count: n }))
+  // a room says how big it is: "DEMAT-D242 · 30 seats (est.)"
+  const size = new Map<string, string>();
+  if (view === "room") for (const r of rows) if (r.room && r.roomCap && !size.has(r.room)) size.set(r.room, `${r.roomCap} seats${r.roomCapGuessed ? " (est.)" : ""}`);
+  return [...count.entries()].filter(([, n]) => n > 0).map(([value, n]) => ({ value, label: label(value), count: n, detail: size.get(value) ?? null }))
     .sort((a, b) => a.label.localeCompare(b.label));
 }
 

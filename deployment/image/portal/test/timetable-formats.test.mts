@@ -74,7 +74,8 @@ describe("Excel, Word and PDF files", () => {
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load(buf as unknown as Parameters<typeof wb.xlsx.load>[0]);   // exceljs's Buffer type is older than Node's
     const ws = wb.getWorksheet("Timetable")!;
-    assert.equal(ws.getCell("A1").value, "Fixed draft 3 (Fall 2026)");
+    assert.equal(ws.getCell("B1").value, "Fixed draft 3 (Fall 2026)", "the title sits beside the logo");
+    assert.equal(ws.getImages().length, 1, "Newman's logo is at the top");
     assert.deepEqual((ws.getRow(4).values as unknown[]).slice(1), [...COLUMNS]);
     assert.equal(ws.getCell("A5").value, "ACCT 2113 B");
     assert.equal(ws.getCell("I5").value, 21);
@@ -90,6 +91,7 @@ describe("Excel, Word and PDF files", () => {
     const xml = await (await JSZip.loadAsync(buf)).file("word/document.xml")!.async("string");
     assert.ok(xml.includes("Fixed draft 3 (Fall 2026)") && xml.includes("ACCT 2113 B") && xml.includes("Room DEMAT-D242"));
     assert.ok(xml.includes('w:orient="landscape"'));
+    assert.ok(Object.keys((await JSZip.loadAsync(buf)).files).some((f) => f.startsWith("word/media/")), "Newman's logo is in the file");
   });
 
   test("PDF: a week page then the table for one room; just the table for the whole timetable", async () => {
@@ -99,5 +101,7 @@ describe("Excel, Word and PDF files", () => {
     for (const b of [one, all]) assert.equal(b.subarray(0, 5).toString(), "%PDF-");
     assert.equal(pages(one), 2);
     assert.equal(pages(all), 1);
+    // the logo is embedded once, however many pages there are
+    assert.equal((one.toString("latin1").match(/\/Subtype\s*\/Image/g) ?? []).length, 1);
   });
 });

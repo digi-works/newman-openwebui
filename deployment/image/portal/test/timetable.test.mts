@@ -42,7 +42,10 @@ describe("timetable week view", () => {
     assert.deepEqual(options(rows, "room", {}).map((o) => [o.value, o.count]), [["R1", 1], ["R2", 1]]);
     assert.deepEqual(options(rows, "subject", {}).map((o) => [o.value, o.count]), [["ACCT", 2]]);
     const groups = { g: { label: "Accounting BS", courses: ["ACCT3033"] } };
-    assert.deepEqual(options(rows, "group", groups), [{ value: "g", label: "Accounting BS", count: 1 }]);
+    assert.deepEqual(options(rows, "group", groups), [{ value: "g", label: "Accounting BS", count: 1, detail: null }]);
+    // a room says its size, and that it is a guess until Newman sends real sizes
+    const sized = rows.map((r) => ({ ...r, roomCap: 30, roomCapGuessed: r.room === "R1" }));
+    assert.deepEqual(options(sized, "room", {}).map((o) => o.detail), ["30 seats (est.)", "30 seats"]);
     assert.deepEqual(pick(rows, "instructor", "Lee", {}).map((r) => r.id), ["2026FA-ACCT3033-A"]);
     assert.equal(subjectOf("THEO1033"), "THEO");
   });
