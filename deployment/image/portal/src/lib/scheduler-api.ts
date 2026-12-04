@@ -2,6 +2,8 @@
  * The course scheduler service (course-scheduler/service/app.py): runs the solver and the checker. It sits next to the portal on a
  * private network; SCHEDULER_URL is its address and SCHEDULER_API_KEY the shared key it checks. Server side only.
  */
+import type { Change } from "./scheduling-fix";
+
 export const schedulerApiEnabled = () => !!process.env.SCHEDULER_URL && !!process.env.SCHEDULER_API_KEY;
 
 export class SchedulerError extends Error {
@@ -30,3 +32,14 @@ async function call<T>(path: string, body: unknown, timeoutMs: number): Promise<
 
 /** Builds a draft from a timetable; the timetable it starts from is never changed. Takes up to about a minute. */
 export const generateDraft = (fromRun: number, by: string) => call<Draft>("/solve", { from_run: fromRun, time_limit: 60, by }, 150_000);
+
+export type Problem = { rule: string; severity: string; basis: string; sections: string[]; detail: string };
+export type Tried = { ok: boolean; added: Problem[]; removed: Problem[] };
+export type Applied = { run_id: number; removed: Problem[]; summary: Summary };
+
+/** What a change would do to a timetable, checked against the whole timetable now. Saves nothing. */
+export const tryChange = (runId: number, changes: Change[]) => call<Tried>(`/runs/${runId}/try`, { changes }, 60_000);
+
+/** Saves the timetable with the change as a new draft; the scheduler refuses (409) if the change would add a hard problem. */
+export const applyChange = (runId: number, changes: Change[], reason: string, by: string) =>
+  call<Applied>(`/runs/${runId}/apply`, { changes, reason, by }, 120_000);
