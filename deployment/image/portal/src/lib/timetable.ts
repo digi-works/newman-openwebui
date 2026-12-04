@@ -21,6 +21,8 @@ export type Meeting = {
   together: string | null;           // combine group: taught together as one class
   reason: string | null;             // what the solver did with it, in a draft
   problems: { rule: string; basis: string }[];   // hard findings on this section
+  firstDate?: string | null;   // YYYY-MM-DD the section first meets (for calendar exports)
+  lastDate?: string | null;    // YYYY-MM-DD it last meets
 };
 
 export type View = "room" | "instructor" | "subject" | "group";

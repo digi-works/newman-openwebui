@@ -1,7 +1,9 @@
 import { Pool } from "pg";
+import { campusTime } from "./campus-time";
 import { category, type Finding, ruleTitle } from "./scheduling-issues";
-import { fileName, runLabels, toCsv } from "./timetable-export";
-import type { Meeting } from "./timetable";
+import { DAYS, hours, layout, type Meeting, pick, type View } from "./timetable";
+import { baseName, exportRecords, fileName, runLabels, toCsv, toIcs } from "./timetable-export";
+import { type ExportDoc, toDocx, toPdf, toXlsx } from "./timetable-formats";
 
 /**
  * The course scheduler's database (schema course_scheduling, filled by course-scheduler/real/load_real.py and the checker).
@@ -45,6 +47,9 @@ export type SectionInfo = {
   id: string; title: string; when: { days: string; start: string; end: string } | null; room: string | null; instructor: string | null; enrolled: number | null;
   note: string | null;   // what the solver did with it in a draft ("New room (was none).", or why it couldn't be placed)
 };
+
+// pg reads a `date` as local midnight, so its local parts are the calendar date
+const ymd = (d: Date | null) => (d ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}` : null);
 
 const PLAIN = new Set(["Kept as run.", "As run by the university", "The file gives no time, room or instructor", "No set time: kept as given."]);
 
@@ -138,18 +143,68 @@ export async function timetableFor(runId: number): Promise<{ rows: Meeting[]; gr
     id: r.section_id, course: r.course_id, title: r.title, days: r.days, start: r.st, end: r.et, room: r.room_id, roomType: r.room_type,
     instructor: r.instructor, enrolled: r.enrolled, seats: r.seat_cap, mode: r.delivery_mode, needsTime: !!r.slot_kind,
     half: half(r.first_date, r.last_date), together: r.combine_id, reason: r.reason && !PLAIN.has(r.reason) ? r.reason : null,
-    problems: problems.get(r.section_id) ?? [],
+    problems: problems.get(r.section_id) ?? [], firstDate: ymd(r.first_date), lastDate: ymd(r.last_date),
   }));
   const groups: Record<string, { label: string; courses: string[] }> = {};
   for (const g of grp.rows) groups[g.group_id] = { label: g.label, courses: g.courses };
   return { rows, groups };
 }
 
-/** A timetable as a CSV file for Excel. A draft is compared with the timetable it was made from. */
+export type ExportFormat = "csv" | "xlsx" | "docx" | "pdf" | "ics";
+export const EXPORT_FORMATS: ExportFormat[] = ["pdf", "xlsx", "docx", "csv", "ics"];
+const MIME: Record<ExportFormat, string> = {
+  csv: "text/csv; charset=utf-8",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  pdf: "application/pdf",
+  ics: "text/calendar; charset=utf-8",
+};
+const VIEW_NAME: Record<View, string> = { room: "Room", instructor: "Instructor", subject: "Subject", group: "Student group" };
+
+/**
+ * One timetable as a file to download, in any of the formats, either every section ("all") or what the Timetable page shows for one room,
+ * instructor, subject or student group ("view"). A draft is compared with the timetable it was made from (the Changed columns).
+ * null = no such timetable, or no such room/instructor/subject/group in it.
+ */
+export async function exportTimetable(runId: number, q: { format: ExportFormat; scope: "all" | "view"; view?: View; key?: string; by?: string }):
+  Promise<{ name: string; type: string; body: string | Buffer } | null> {
+  const src = await exportSource(runId);
+  if (!src) return null;
+  let rows = src.rows, scope: string | null = null, scopeName = "";
+  if (q.scope === "view") {
+    if (!q.view || !q.key) return null;
+    rows = pick(src.rows, q.view, q.key, src.groups);
+    if (!rows.length) return null;
+    const what = q.view === "group" ? src.groups[q.key]?.label ?? q.key : q.key;
+    scope = `${VIEW_NAME[q.view]} ${what}`;
+    scopeName = what;
+  }
+  const name = `${baseName(src.label, scopeName)}.${q.format}`;
+  if (q.format === "csv") return { name, type: MIME.csv, body: toCsv(rows, src.base, ruleTitle) };
+  if (q.format === "ics") return { name, type: MIME.ics, body: toIcs(rows, scope ? `${scope} · ${src.label}` : src.label) };
+  const blocks = scope ? layout(rows) : [];
+  const [lo, hi] = hours(blocks);
+  const doc: ExportDoc = {
+    title: src.label, scope,
+    generated: `Exported ${campusTime(new Date())}${q.by ? ` by ${q.by}` : ""}`,
+    records: exportRecords(rows, src.base, ruleTitle),
+    week: scope ? { days: DAYS.filter((d) => (d !== "S" && d !== "U") || blocks.some((b) => b.day === d)), blocks, lo, hi } : null,
+  };
+  const body = q.format === "xlsx" ? await toXlsx(doc) : q.format === "docx" ? await toDocx(doc) : await toPdf(doc);
+  return { name, type: MIME[q.format], body };
+}
+
+/** A timetable as a CSV file for Excel (every section). Kept for the old download link; exportTimetable does every format. */
 export async function exportCsv(runId: number): Promise<{ name: string; csv: string } | null> {
+  const src = await exportSource(runId);
+  return src && { name: fileName(src.label), csv: toCsv(src.rows, src.base, ruleTitle) };
+}
+
+/** What every download is made from: the timetable's sections and groups, its plain name, and the timetable a draft was made from. */
+async function exportSource(runId: number) {
   const run = (await pool().query(`select term_id, solver_version, settings from course_scheduling.schedule_runs where run_id = $1`, [runId])).rows[0];
   if (!run) return null;
-  const { rows } = await timetableFor(runId);
+  const { rows, groups } = await timetableFor(runId);
   const fromRun = Number(run.settings?.from_run);
   let base: Parameters<typeof toCsv>[1] = null;
   if (Number.isInteger(fromRun) && fromRun > 0) {
@@ -163,5 +218,5 @@ export async function exportCsv(runId: number): Promise<{ name: string; csv: str
   }
   const all = (await pool().query(`select run_id, term_id, solver_version from course_scheduling.schedule_runs where term_id = $1`, [run.term_id])).rows;
   const me = runLabels(all.map((r) => ({ id: Number(r.run_id), term: r.term_id, kind: r.solver_version }))).get(runId)!;
-  return { name: fileName(me.label), csv: toCsv(rows, base, ruleTitle) };
+  return { label: me.label, rows, groups, base };
 }

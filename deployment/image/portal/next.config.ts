@@ -8,6 +8,12 @@ const CSP = `default-src 'self'; script-src 'self' 'unsafe-inline'${process.env.
 
 const nextConfig: NextConfig = {
   output: "standalone",
+  // Timetable downloads (Scheduling > Timetable > Export): pdfkit and exceljs run as plain Node modules, not bundled, and pdfkit reads its
+  // built-in fonts (Helvetica) from its own data folder at run time, so that folder is copied into the standalone image with the route.
+  serverExternalPackages: ["pdfkit", "exceljs"],
+  outputFileTracingIncludes: {
+    "/api/scheduling/runs/\\[id\\]/export": ["./node_modules/pdfkit/js/data/**/*"],
+  },
   // No "X-Powered-By: Next.js": responses do not say what the site is built with (QA DEF-08).
   poweredByHeader: false,
   async headers() {
