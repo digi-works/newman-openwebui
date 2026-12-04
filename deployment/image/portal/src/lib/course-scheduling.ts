@@ -1,5 +1,5 @@
 import { Pool } from "pg";
-import { type Finding, ruleTitle } from "./scheduling-issues";
+import { category, type Finding, ruleTitle } from "./scheduling-issues";
 import { fileName, runLabels, toCsv } from "./timetable-export";
 import type { Meeting } from "./timetable";
 
@@ -33,7 +33,13 @@ function pool(): Pool {
   return g.__schedPool;
 }
 
-export type Run = { id: number; term: string; label: string; checked: boolean; findings: number };
+export type Run = {
+  id: number; term: string; label: string; checked: boolean; findings: number;
+  original: boolean;          // the timetable the university ran, not a draft
+  createdAt: string;          // ISO time the timetable was saved
+  createdBy: string | null;   // who made it (an email for drafts made in the portal)
+  clashes: number;            // real clashes, counted exactly as the Issues page counts them
+};
 
 export type SectionInfo = {
   id: string; title: string; when: { days: string; start: string; end: string } | null; room: string | null; instructor: string | null; enrolled: number | null;
@@ -44,12 +50,25 @@ const PLAIN = new Set(["Kept as run.", "As run by the university", "The file giv
 
 /** Every timetable we have, newest first, with plain names (see runLabels). */
 export async function listRuns(): Promise<Run[]> {
-  const { rows } = await pool().query(
-    `select r.run_id, r.term_id, r.solver_version, r.created_at, count(v.violation_id)::int as n
-       from course_scheduling.schedule_runs r left join course_scheduling.rule_violations v using (run_id)
-      group by r.run_id order by r.run_id desc`);
+  const [{ rows }, counts] = await Promise.all([
+    pool().query(
+      `select r.run_id, r.term_id, r.solver_version, r.created_at, r.created_by, count(v.violation_id)::int as n
+         from course_scheduling.schedule_runs r left join course_scheduling.rule_violations v using (run_id)
+        group by r.run_id order by r.run_id desc`),
+    // one row per kind of finding, so real clashes are counted by the same rule the Issues page uses (category)
+    pool().query(
+      `select run_id, rule_code, severity, basis, count(*)::int as n from course_scheduling.rule_violations group by 1, 2, 3, 4`),
+  ]);
+  const clashes = new Map<number, number>();
+  for (const c of counts.rows) {
+    if (category({ rule: c.rule_code, severity: c.severity, basis: c.basis }) === "clash") clashes.set(Number(c.run_id), (clashes.get(Number(c.run_id)) ?? 0) + c.n);
+  }
   const names = runLabels(rows.map((r) => ({ id: Number(r.run_id), term: r.term_id, kind: r.solver_version })));
-  return rows.map((r) => ({ id: Number(r.run_id), term: r.term_id, findings: r.n, checked: r.n > 0, label: names.get(Number(r.run_id))!.label }));
+  return rows.map((r) => ({
+    id: Number(r.run_id), term: r.term_id, findings: r.n, checked: r.n > 0, label: names.get(Number(r.run_id))!.label,
+    original: r.solver_version === "actual-timetable", createdAt: new Date(r.created_at).toISOString(), createdBy: r.created_by ?? null,
+    clashes: clashes.get(Number(r.run_id)) ?? 0,
+  }));
 }
 
 /** The checker's saved findings for one timetable, and what the page needs to describe each section involved. */
