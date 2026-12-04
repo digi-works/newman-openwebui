@@ -42,8 +42,9 @@ describe("timetable download for Excel", () => {
   test("timetables have plain names, drafts numbered 1, 2, 3 per term", () => {
     const names = runLabels([
       { id: 1, term: "2026FA", kind: "actual-timetable" }, { id: 2, term: "2026FA", kind: "cpsat-1" },
-      { id: 7, term: "2026FA", kind: "edit" }, { id: 5, term: "2027SP", kind: "cpsat-1" },
+      { id: 7, term: "2026FA", kind: "edit" }, { id: 5, term: "2027SP", kind: "cpsat-1" }, { id: 9, term: "2026FA", kind: "actual-timetable" },
     ]);
+    assert.equal(names.get(9)!.label, "Newman's original, update 2 (Fall 2026)");
     assert.equal(names.get(1)!.label, "Newman's original (Fall 2026)");
     assert.equal(names.get(2)!.label, "Fixed draft 1 (Fall 2026)");
     assert.equal(names.get(7)!.label, "Edited draft 2 (Fall 2026)");

@@ -88,6 +88,7 @@ create table sections (
   last_date          date,
   enrolled           integer,                   -- students enrolled, when known
   estimated          text[] not null default '{}',  -- columns guessed rather than given, e.g. {seat_cap}
+  is_active          boolean not null default true, -- false = not in the newest import of its term any more (older timetables still name it)
   unique (term_id, course_id, section_code)
 );
 

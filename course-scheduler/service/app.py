@@ -13,7 +13,8 @@ from dataclasses import replace
 from typing import Optional
 
 import psycopg
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
 from scheduler.check import findings_with_fixes
@@ -21,6 +22,7 @@ from scheduler.checker import HARD, Practices, check
 from scheduler.model import Assignment, database_url, load_run, load_term
 from scheduler.runs import CS, save_run, save_solver_draft, summarize
 from scheduler.solver import Settings, solve
+from scheduler.term_file import MAX_BYTES, FileProblem, build, merge, preview
 
 app = FastAPI(title="Course scheduler", version="1")
 MAX_SECONDS = 120.0
@@ -170,3 +172,32 @@ def apply_change(run_id: int, req: ChangeRequest):
                                    practices=Practices(), input_digest=f"edit-of-{run_id}")
         conn.commit()
     return {"run_id": new_id, "removed": [_f(v) for v in removed], "summary": summary}
+
+
+@app.post("/import", dependencies=[Depends(require_key)])
+async def import_term(request: Request, name: str = "term.xlsx", by: str = "portal", dry_run: bool = True):
+    """The university's section list for one term (the .xlsx file as the request body).
+    dry_run (the default) says what importing it would change and writes nothing. Without it, the file becomes a new original timetable of its
+    term, checked, beside every timetable already there; sections, rooms and instructors are updated from it (real values are never replaced
+    by guesses), and sections not in it any more are marked no longer offered."""
+    if int(request.headers.get("content-length") or 0) > MAX_BYTES:
+        raise HTTPException(413, "The file is larger than 10 MB.")
+    content = await request.body()
+    if len(content) > MAX_BYTES:
+        raise HTTPException(413, "The file is larger than 10 MB.")
+    if not content.startswith(b"PK"):
+        raise HTTPException(422, "This isn't an Excel .xlsx file.")
+    name = (name.replace("\\", "/").rsplit("/", 1)[-1] or "term.xlsx")[:120]
+
+    def work():
+        with db() as (conn, cur):
+            try:
+                data, notes = build(cur, content, name)
+                if dry_run:
+                    return preview(cur, data, notes)
+                run_id, summary = merge(cur, data, by[:80])
+            except FileProblem as e:
+                raise HTTPException(422, str(e))
+            conn.commit()
+            return {"run_id": run_id, "term": data["term"], "sections": len(data["sections"]), "summary": summary}
+    return await run_in_threadpool(work)

@@ -132,14 +132,20 @@ export function termName(term: string): string {
 
 /**
  * Plain names for a term's timetables: the university's own is "Newman's original (Fall 2026)"; drafts are numbered 1, 2, 3 per term in
- * the order they were made: "Fixed draft 1 (Fall 2026)" from the solver, "Edited draft 2 (Fall 2026)" from a change by hand.
+ * the order they were made: "Fixed draft 1 (Fall 2026)" from the solver, "Edited draft 2 (Fall 2026)" from a change by hand. A newer file of
+ * the term, imported later, is "Newman's original, update 2 (Fall 2026)".
  */
 export function runLabels(runs: { id: number; term: string; kind: string }[]): Map<number, { label: string; number: number | null }> {
   const out = new Map<number, { label: string; number: number | null }>();
-  const seen = new Map<string, number>();
+  const seen = new Map<string, number>(), files = new Map<string, number>();
   for (const r of [...runs].sort((a, b) => a.id - b.id)) {
     const term = termName(r.term);
-    if (r.kind === "actual-timetable") { out.set(r.id, { label: `Newman's original (${term})`, number: null }); continue; }
+    if (r.kind === "actual-timetable") {   // each import of the university's file is another original; the first keeps the plain name
+      const k = (files.get(r.term) ?? 0) + 1;
+      files.set(r.term, k);
+      out.set(r.id, { label: k === 1 ? `Newman's original (${term})` : `Newman's original, update ${k} (${term})`, number: null });
+      continue;
+    }
     const n = (seen.get(r.term) ?? 0) + 1;
     seen.set(r.term, n);
     out.set(r.id, { label: `${r.kind === "edit" ? "Edited" : "Fixed"} draft ${n} (${term})`, number: n });

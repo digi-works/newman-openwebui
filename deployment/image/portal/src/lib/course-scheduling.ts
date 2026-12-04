@@ -48,6 +48,19 @@ export type SectionInfo = {
   note: string | null;   // what the solver did with it in a draft ("New room (was none).", or why it couldn't be placed)
 };
 
+/**
+ * Sections the university no longer offers (left out of a newer import of their term) have is_active false; older timetables still show
+ * them. The scheduler adds the column the first time it imports or checks; until then every section counts as offered.
+ */
+let activeColumn: Promise<boolean> | null = null;
+async function offered(alias: string): Promise<string> {
+  activeColumn ??= pool().query(
+    `select 1 from information_schema.columns where table_schema = 'course_scheduling' and table_name = 'sections' and column_name = 'is_active'`,
+  ).then((r) => r.rowCount! > 0, (e) => { activeColumn = null; throw e; });
+  if (!(await activeColumn)) { activeColumn = null; return "true"; }   // look again next time: the scheduler may add it any moment
+  return `${alias}.is_active`;
+}
+
 // pg reads a `date` as local midnight, so its local parts are the calendar date
 const ymd = (d: Date | null) => (d ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}` : null);
 
@@ -108,6 +121,7 @@ export async function issuesFor(runId: number): Promise<{ findings: Finding[]; s
 export async function timetableFor(runId: number): Promise<{ rows: Meeting[]; groups: Record<string, { label: string; courses: string[] }> }> {
   const term = (await pool().query(`select term_id from course_scheduling.schedule_runs where run_id = $1`, [runId])).rows[0]?.term_id as string | undefined;
   if (!term) return { rows: [], groups: {} };
+  const active = await offered("s");
   const [secs, probs, grp, span] = await Promise.all([
     pool().query(
       `select s.section_id, s.course_id, coalesce(src.course_title, s.course_id) as title, s.enrolled, s.seat_cap, s.delivery_mode, s.slot_kind,
@@ -120,14 +134,14 @@ export async function timetableFor(runId: number): Promise<{ rows: Meeting[]; gr
          left join course_scheduling.rooms r on r.room_id = a.room_id
          left join course_scheduling.faculty f on f.faculty_id = a.faculty_id
          left join course_scheduling.combined_sections cs on cs.section_id = s.section_id
-        where s.term_id = $2
+        where s.term_id = $2 and (${active} or a.section_id is not null)   -- no longer offered: only in the timetables that had it
         order by s.section_id`, [runId, term]),
     pool().query(`select unnest(section_ids) as sid, rule_code, basis from course_scheduling.rule_violations where run_id = $1 and severity = 'hard'`, [runId]),
     pool().query(
       `select g.group_id, g.label, array_agg(gc.course_id order by gc.course_id) as courses
          from course_scheduling.student_groups g join course_scheduling.student_group_courses gc using (group_id)
         where g.term_id = $1 group by g.group_id, g.label`, [term]),
-    pool().query(`select min(first_date) as a, max(last_date) as b from course_scheduling.sections where term_id = $1`, [term]),
+    pool().query(`select min(first_date) as a, max(last_date) as b from course_scheduling.sections s where term_id = $1 and ${active}`, [term]),
   ]);
   const problems = new Map<string, { rule: string; basis: string }[]>();
   for (const p of probs.rows) problems.set(p.sid, [...(problems.get(p.sid) ?? []), { rule: p.rule_code, basis: p.basis }]);
@@ -219,4 +233,71 @@ async function exportSource(runId: number) {
   const all = (await pool().query(`select run_id, term_id, solver_version from course_scheduling.schedule_runs where term_id = $1`, [run.term_id])).rows;
   const me = runLabels(all.map((r) => ({ id: Number(r.run_id), term: r.term_id, kind: r.solver_version }))).get(runId)!;
   return { label: me.label, rows, groups, base };
+}
+
+/** One import of the university's file for a term: an original timetable. */
+export type TermImport = { runId: number; label: string; at: string; by: string | null; file: string | null };
+
+/** Screen 2, Term data: what is loaded for one term, what is real and what is guessed, and what is missing. */
+export type TermSummary = {
+  term: string; terms: string[];
+  imports: TermImport[];                    // newest first; the first is the one the numbers below describe
+  sections: { offered: number; dropped: number; inPerson: number; onlineLive: number; online: number; arranged: number };
+  missing: { instructor: number; time: number; room: number };
+  rooms: { used: number; guessed: number };
+  instructors: { teaching: number; guessedLoad: number; availabilityMock: number; availabilityGiven: number };
+  guessed: { seatCaps: number; studentGroups: number; labLinks: number };
+};
+
+export async function termSummary(wanted?: string): Promise<TermSummary | null> {
+  const origs = (await pool().query(
+    `select run_id, term_id, created_at, created_by, settings->>'source_file' as file from course_scheduling.schedule_runs
+      where solver_version = 'actual-timetable' order by run_id desc`)).rows;
+  if (!origs.length) return null;
+  const terms = [...new Set(origs.map((r) => r.term_id as string))].sort().reverse();
+  const term = wanted && terms.includes(wanted) ? wanted : origs[0].term_id as string;
+  const all = (await pool().query(`select run_id, term_id, solver_version from course_scheduling.schedule_runs where term_id = $1`, [term])).rows;
+  const names = runLabels(all.map((r) => ({ id: Number(r.run_id), term: r.term_id, kind: r.solver_version })));
+  const imports = origs.filter((r) => r.term_id === term).map((r) => ({
+    runId: Number(r.run_id), label: names.get(Number(r.run_id))!.label, at: new Date(r.created_at).toISOString(),
+    by: r.created_by === "real/load_real.py" ? "course scheduler team" : r.created_by ?? null, file: r.file ?? null,
+  }));
+  const run = imports[0].runId;
+  const active = await offered("s");
+  const [sec, gaps, rooms, fac, grp] = await Promise.all([
+    pool().query(
+      `select count(*) filter (where ${active})::int as offered, count(*) filter (where not ${active})::int as dropped,
+              count(*) filter (where ${active} and delivery_mode = 'IN_PERSON')::int as in_person,
+              count(*) filter (where ${active} and delivery_mode = 'ONLINE_LIVE')::int as online_live,
+              count(*) filter (where ${active} and delivery_mode = 'ONLINE_ASYNC')::int as online,
+              count(*) filter (where ${active} and delivery_mode = 'ARRANGED')::int as arranged,
+              count(*) filter (where ${active} and 'seat_cap' = any(estimated))::int as seat_caps,
+              count(*) filter (where ${active} and linked_section_id is not null and 'linked_section_id' = any(estimated))::int as lab_links
+         from course_scheduling.sections s where term_id = $1`, [term]),
+    pool().query(
+      `select count(*) filter (where a.faculty_id is null)::int as instructor,
+              count(*) filter (where s.slot_kind is not null and a.slot_id is null)::int as time,
+              count(*) filter (where s.required_room_type is not null and a.slot_id is not null and a.room_id is null)::int as room
+         from course_scheduling.sections s left join course_scheduling.schedule_assignments a on a.section_id = s.section_id and a.run_id = $2
+        where s.term_id = $1 and ${active}`, [term, run]),
+    pool().query(
+      `select count(*)::int as used, count(*) filter (where 'capacity' = any(r.estimated) or 'room_type' = any(r.estimated))::int as guessed
+         from course_scheduling.rooms r where r.room_id in (select room_id from course_scheduling.schedule_assignments where run_id = $1)`, [run]),
+    pool().query(
+      `with t as (select distinct faculty_id from course_scheduling.schedule_assignments where run_id = $1 and faculty_id is not null)
+       select (select count(*) from t)::int as teaching,
+              (select count(*) from course_scheduling.faculty f join t using (faculty_id) where 'max_credit_load' = any(f.estimated))::int as guessed_load,
+              (select count(distinct faculty_id) from course_scheduling.faculty_availability join t using (faculty_id) where source = 'mock')::int as mock,
+              (select count(distinct faculty_id) from course_scheduling.faculty_availability join t using (faculty_id) where source = 'given')::int as given`, [run]),
+    pool().query(`select count(*)::int as n from course_scheduling.student_groups where term_id = $1 and source = 'mock_level'`, [term]),
+  ]);
+  const s = sec.rows[0], g = gaps.rows[0], r = rooms.rows[0], f = fac.rows[0];
+  return {
+    term, terms, imports,
+    sections: { offered: s.offered, dropped: s.dropped, inPerson: s.in_person, onlineLive: s.online_live, online: s.online, arranged: s.arranged },
+    missing: { instructor: g.instructor, time: g.time, room: g.room },
+    rooms: { used: r.used, guessed: r.guessed },
+    instructors: { teaching: f.teaching, guessedLoad: f.guessed_load, availabilityMock: f.mock, availabilityGiven: f.given },
+    guessed: { seatCaps: s.seat_caps, studentGroups: grp.rows[0].n, labLinks: s.lab_links },
+  };
 }
