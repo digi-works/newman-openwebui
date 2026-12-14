@@ -1,6 +1,6 @@
 # Ask Digi: customer frontend, AWS deployment
 
-What you are deploying: the Digi portal (sign-in, roles, chat, room booking, approvals, memory, booking emails and calendar invites), its own Postgres, and Caddy for HTTPS. **Not included:** Studio, Strands, and Open WebUI itself. Digi connects to an Open WebUI that already exists.
+What you are deploying: the Digi portal (sign-in, roles, chat, room booking, approvals, memory, booking emails and calendar invites), its own Postgres, and Caddy for HTTPS. **Not included:** Studio and Open WebUI itself. Optional services that only start when asked for: the course scheduler (`--profile scheduler`) and the Strands runtime (`--profile strands`, an alternative to Open WebUI). Digi connects to an Open WebUI that already exists.
 
 ```
 people ──https──> Caddy ──> Digi portal ──> Postgres (this server)
@@ -159,7 +159,22 @@ Run from the `deployment/aws` folder. `.env` and the data volumes are never touc
 4. If the update changed Digi's instructions (listed under **This update**), add the new lines by hand in Open WebUI > Workspace > Models > Digi > System prompt. `connect-owui.py` never changes the prompt of an existing Digi.
 5. Check: sign in, open **Settings > AI connection** (Open WebUI should show as connected), and ask Digi a question in **New chat**.
 
-### This update: chats work again on Open WebUI 0.13
+### This update: course scheduling Part 2 and the Strands runtime (QA instance only)
+**QA instance only. Do not deploy this update to production until QA has signed it off.** Full steps and checks: [`QA-UPDATE.md`](QA-UPDATE.md).
+- Portal image: Scheduling gets the **Term data** page (import Newman's term file with a preview; Classes, Rooms and Instructors tabs), **Try** and **Apply** for suggested fixes, a redesigned **Timetable**, and **Export** (PDF, Excel, Word, CSV, Calendar; one view, everything, or several at once as a zip). No portal database migration.
+- New images: `../image/course-scheduler.tar.gz.part-aa` and `part-ab` (load with `cat ../image/course-scheduler.tar.gz.part-* | docker load`; split because GitHub refuses files over 100 MB) and `../image/strands-runtime.tar.gz`.
+- `docker-compose.yml`: adds the `strands` service (only starts with `--profile strands`) and passes `STRANDS_RUNTIME_KEY` to the portal.
+- `.env`: `SCHEDULER_URL=http://scheduler:8090`, `SCHEDULER_API_KEY`, `STRANDS_RUNTIME_URL=http://strands:8000`, `STRANDS_RUNTIME_KEY` (make each key with `openssl rand -hex 32`). Start with `docker compose --profile scheduler --profile strands up -d`, and use both flags on every later `up -d`.
+- Open WebUI stays the default runtime; an Admin switches to Strands (and back) in **Settings > AI connection**.
+
+### Earlier update: course scheduling, Version 1 (QA instance only)
+**QA instance only. Do not deploy this update to production until QA has signed it off.**
+- Portal image: a new **Scheduling** section, read only. **Issues** lists the course scheduler's checks on the Fall 2026 timetable (room and instructor clashes, capacity, availability) with checked suggested fixes; **Timetable** shows a timetable as a week; **Download for Excel** saves the timetable on screen as a CSV. Two small database migrations (`0019_course_scheduling.sql`, `0020_course_scheduling_manage.sql`, the new permissions) run by themselves at start. Admins see Scheduling at once; other roles need **See course scheduling** ticked in Settings > Permissions.
+- `.env`: set `COURSE_SCHEDULING_DATABASE_URL` (the course scheduler's Neon database; ask DigiWorks for it, and keep it private). Empty means the Scheduling page says it is not connected and nothing else changes. Leave `SCHEDULER_URL` and `SCHEDULER_API_KEY` empty: the scheduler service (Generate draft) stays off for this version.
+- `docker-compose.yml`: passes those values to the portal, and adds the `scheduler` service, which only starts with `--profile scheduler`, so a plain `docker compose up -d` does not start it.
+- Nothing to change in the Caddyfile, Open WebUI, the tool modules or Digi's instructions: copy the new `docker-compose.yml`, add the `.env` line, then run steps 1, 2 and 5. Check: sign in as an Admin and open **Scheduling**; Issues and Timetable show Fall 2026, and **Download for Excel** saves a CSV.
+
+### Earlier update: chats work again on Open WebUI 0.13
 - Portal image: every chat answered "The AI service could not answer (404)" (earlier "(400)") on Open WebUI 0.13. Open WebUI 0.13 refuses a message whose chat it has not saved, and the portal sent its own chat number without saving a chat there first. The portal now opens a chat in Open WebUI for each message, sends the message with that chat's number, and deletes the chat afterwards, so the runtime accounts do not fill up with chats. Nothing to change in `.env`, the Caddyfile, Open WebUI or the tool modules: run steps 1, 2 and 5. Check: a question in **New chat** gets an answer instead of the 404.
 
 ### Earlier update: Admins approve their own requests, security headers
