@@ -2,12 +2,13 @@
 
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ChevronDown, Lightbulb, Loader2, Search, Sparkles } from "lucide-react";
+import { Check, ChevronDown, FlaskConical, Lightbulb, Loader2, Search, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { RunPicker } from "@/components/scheduling-run-picker";
 import type { Run, SectionInfo } from "@/lib/course-scheduling";
-import { type Category, type Finding, category, describe, group, sectionName, slotLabel } from "@/lib/scheduling-issues";
+import { problemText, triedText } from "@/lib/scheduling-fix";
+import { type Category, type Finding, type Fix, category, describe, group, sectionName, slotLabel } from "@/lib/scheduling-issues";
 import { cn } from "@/lib/utils";
 
 type Props =
@@ -95,7 +96,57 @@ function SectionLine({ id, info }: { id: string; info?: SectionInfo }) {
   );
 }
 
-function FindingRow({ f, sections }: { f: Finding; sections: Record<string, SectionInfo> }) {
+const named = (text: string) => text.replace(/\b\d{4}[A-Z]{2}-[A-Z]+\d+-\w+\b/g, sectionName);
+
+/**
+ * One suggested fix, with Try (check it against the whole timetable now, saving nothing) and Apply (save the timetable with it as a
+ * new draft, then open that draft). The timetable on screen is never changed.
+ */
+function FixItem({ fix, run, canChange }: { fix: Fix; run: Run; canChange: boolean }) {
+  const router = useRouter();
+  const [busy, setBusy] = useState<"try" | "apply" | null>(null);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  async function send(action: "try" | "apply") {
+    setBusy(action); setMsg(null);
+    const res = await fetch(`/api/scheduling/runs/${run.id}/fix`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action, changes: fix.changes, reason: named(fix.text) }),
+    }).catch(() => null);
+    const out = res ? await res.json().catch(() => ({})) : {};
+    setBusy(null);
+    if (!res || !res.ok) {
+      const added = Array.isArray(out.added) ? ` It would add ${out.added.map(problemText).join("; ")}.` : "";
+      setMsg({ ok: false, text: (out.error ?? "That did not work.") + added });
+      return;
+    }
+    if (action === "try") { setMsg({ ok: out.ok, text: triedText(out) }); return; }
+    setMsg({ ok: true, text: `Saved as a new draft with ${out.summary.real_clashes} real clashes. Opening it…` });
+    router.push(`/scheduling/issues?run=${out.run_id}`);
+    router.refresh();
+  }
+
+  return (
+    <li className="space-y-1">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <span className="flex-1">{named(fix.text)}</span>
+        {canChange && (
+          <span className="flex gap-1.5">
+            <Button size="xs" variant="outline" onClick={() => void send("try")} disabled={!!busy} title="Check it against the whole timetable now. Saves nothing.">
+              {busy === "try" ? <Loader2 className="animate-spin" /> : <FlaskConical />} Try
+            </Button>
+            <Button size="xs" onClick={() => void send("apply")} disabled={!!busy} title={`Save ${run.label} with this change as a new draft. ${run.label} stays as it is.`}>
+              {busy === "apply" ? <Loader2 className="animate-spin" /> : <Check />} Apply as new draft
+            </Button>
+          </span>
+        )}
+      </div>
+      {msg && <p role={msg.ok ? "status" : "alert"} className={cn("text-xs", msg.ok ? "text-emerald-700 dark:text-emerald-400" : "text-destructive")}>{msg.text}</p>}
+    </li>
+  );
+}
+
+function FindingRow({ f, sections, run, canChange }: { f: Finding; sections: Record<string, SectionInfo>; run: Run; canChange: boolean }) {
   const shown = f.sections.slice(0, 6);
   return (
     <li className="space-y-2 px-5 py-4">
@@ -111,8 +162,8 @@ function FindingRow({ f, sections }: { f: Finding; sections: Record<string, Sect
       {f.fixes.length > 0 && (
         <div className="rounded-xl border border-emerald-600/20 bg-emerald-50 px-3 py-2 dark:bg-emerald-950/30">
           <p className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-emerald-800 dark:text-emerald-300"><Lightbulb className="size-3.5" /> Suggested fixes, checked against the whole timetable</p>
-          <ul className="list-disc space-y-0.5 pl-5 text-sm">
-            {f.fixes.map((x, i) => <li key={i}>{x.text.replace(/\b\d{4}[A-Z]{2}-[A-Z]+\d+-\w+\b/g, sectionName)}</li>)}
+          <ul className="list-disc space-y-1.5 pl-5 text-sm">
+            {f.fixes.map((x, i) => <FixItem key={i} fix={x} run={run} canChange={canChange} />)}
           </ul>
         </div>
       )}
@@ -185,13 +236,13 @@ export function SchedulingIssuesView(props: Props) {
                       <span className="text-sm text-muted-foreground tabular-nums">{list.length}</span>
                       <ChevronDown className={cn("ml-auto size-4 transition-transform", isOpen && "rotate-180")} />
                     </button>
-                    {isOpen && <ul className="divide-y border-t">{list.map((f, i) => <FindingRow key={i} f={f} sections={sections} />)}</ul>}
+                    {isOpen && <ul className="divide-y border-t">{list.map((f, i) => <FindingRow key={`${run.id}-${i}`} f={f} sections={sections} run={run} canChange={!!props.canGenerate} />)}</ul>}
                   </section>
                 );
               })}
             </div>
           )}
-          <p className="text-xs text-muted-foreground">Nothing on this page changes a timetable. Fixes are suggestions; applying them comes with drafts.</p>
+          <p className="text-xs text-muted-foreground">Nothing on this page changes a timetable. Applying a fix saves a new draft; the timetable it came from stays as it is.</p>
         </>
       )}
     </div>

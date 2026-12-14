@@ -120,8 +120,24 @@ def database_url() -> str:
     raise SystemExit("DATABASE_URL is not set (environment or course-scheduler/.env)")
 
 
+_COLUMNS_OK = False
+
+
+def ensure_columns(cur):
+    """Columns added after the first load (db/002_import.sql), added here if missing so an older database keeps working. Safe to repeat."""
+    global _COLUMNS_OK
+    if _COLUMNS_OK:
+        return
+    has = cur.execute("""select 1 from information_schema.columns
+                          where table_schema = 'course_scheduling' and table_name = 'sections' and column_name = 'is_active'""").fetchone()
+    if not has:
+        cur.execute("alter table course_scheduling.sections add column if not exists is_active boolean not null default true")
+    _COLUMNS_OK = True
+
+
 def load_term(cur, term_id: str) -> Term:
     cs = "course_scheduling."
+    ensure_columns(cur)
     t = Term(term_id)
     for sid, days, st, en, kind in cur.execute(f"select slot_id, days, start_time, end_time, kind from {cs}time_slots where is_active"):
         t.slots[sid] = Slot(sid, days, st, en, kind)
@@ -136,10 +152,10 @@ def load_term(cur, term_id: str) -> Term:
         if src == "mock": t.mock_availability.add(fid)
     for row in cur.execute(f"""select section_id, course_id, credits, seat_cap, delivery_mode, slot_kind, required_room_type, linked_section_id, fixed_faculty_id,
                                       first_date, last_date, enrolled, estimated
-                               from {cs}sections where term_id = %s""", (term_id,)):
+                               from {cs}sections where term_id = %s and is_active""", (term_id,)):
         s = Section(row[0], row[1], float(row[2]), row[3], *row[4:12], tuple(row[12] or ()))
         t.sections[s.section_id] = s
-    for cid, sid in cur.execute(f"select c.combine_id, c.section_id from {cs}combined_sections c join {cs}sections s using (section_id) where s.term_id = %s", (term_id,)):
+    for cid, sid in cur.execute(f"select c.combine_id, c.section_id from {cs}combined_sections c join {cs}sections s using (section_id) where s.term_id = %s and s.is_active", (term_id,)):
         t.together[sid] = cid
     for gid, label, src in cur.execute(f"select group_id, label, source from {cs}student_groups where term_id = %s", (term_id,)):
         t.groups[gid] = (label, [])
@@ -180,7 +196,10 @@ def load_run(cur, run_id: int) -> tuple[str, list]:
     row = cur.execute("select term_id from course_scheduling.schedule_runs where run_id = %s", (run_id,)).fetchone()
     if not row:
         raise SystemExit(f"no solver run {run_id}")
-    rows = cur.execute("select section_id, slot_id, room_id, faculty_id from course_scheduling.schedule_assignments where run_id = %s and placed", (run_id,)).fetchall()
+    ensure_columns(cur)
+    # a section the university no longer offers (not in a newer import of the term) is left out of every timetable when it is checked again
+    rows = cur.execute("""select a.section_id, a.slot_id, a.room_id, a.faculty_id from course_scheduling.schedule_assignments a
+                           join course_scheduling.sections s using (section_id) where a.run_id = %s and a.placed and s.is_active""", (run_id,)).fetchall()
     return row[0], [Assignment(*r) for r in rows]
 
 
