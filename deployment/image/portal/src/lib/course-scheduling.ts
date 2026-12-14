@@ -343,3 +343,79 @@ export async function termSummary(wanted?: string): Promise<TermSummary | null> 
     guessed: { seatCaps: s.seat_caps, studentGroups: grp.rows[0].n, labLinks: s.lab_links },
   };
 }
+
+/** One section on Term data > Classes, as the latest original timetable of its term has it. */
+export type TermClass = {
+  id: string; title: string; credits: number; enrolled: number | null; seats: number; seatsGuessed: boolean; mode: string; subterm: string | null;
+  days: string | null; start: string | null; end: string | null; needsTime: boolean; room: string | null; roomType: string | null;
+  roomTypeGuessed: boolean; instructor: string | null; labOf: string | null; labOfGuessed: boolean; offered: boolean;
+};
+/** One room on Term data > Rooms: how big, what kind, and how much this term uses it. */
+export type TermRoom = {
+  id: string; building: string; capacity: number; capacityGuessed: boolean; type: string; typeGuessed: boolean;
+  sections: number; hours: number; biggestClass: number | null;
+};
+/** One instructor on Term data > Instructors: what they teach against their (guessed) maximum, and their availability. */
+export type TermInstructor = {
+  id: string; name: string; employment: string; employmentGuessed: boolean; maxLoad: number; maxLoadGuessed: boolean;
+  credits: number; sections: number; noTime: number; unavailable: number; preferred: number; availability: "given" | "mock" | "none";
+};
+
+/** Everything Term data's tabs list, for the latest original timetable of one term. */
+export async function termData(term: string, runId: number): Promise<{ classes: TermClass[]; rooms: TermRoom[]; instructors: TermInstructor[] }> {
+  const active = await offered("s");
+  const [cls, rooms, fac] = await Promise.all([
+    pool().query(
+      `select s.section_id, coalesce(src.course_title, s.course_id) as title, s.credits, s.enrolled, s.seat_cap, s.delivery_mode, s.subterm,
+              'seat_cap' = any(s.estimated) as seats_guessed, s.slot_kind is not null as needs_time,
+              s.required_room_type, 'required_room_type' = any(s.estimated) as room_type_guessed,
+              s.linked_section_id, 'linked_section_id' = any(s.estimated) as lab_guessed, ${active} as offered,
+              t.days, to_char(t.start_time, 'HH24:MI') as st, to_char(t.end_time, 'HH24:MI') as et, a.room_id, f.name as instructor
+         from course_scheduling.sections s
+         left join course_scheduling.source_sections src on src.section_id = s.section_id
+         left join course_scheduling.schedule_assignments a on a.section_id = s.section_id and a.run_id = $2
+         left join course_scheduling.time_slots t on t.slot_id = a.slot_id
+         left join course_scheduling.faculty f on f.faculty_id = a.faculty_id
+        where s.term_id = $1
+        order by s.section_id`, [term, runId]),
+    pool().query(
+      `select r.room_id, r.building_id, r.capacity, r.room_type, 'capacity' = any(r.estimated) as cap_guessed, 'room_type' = any(r.estimated) as type_guessed,
+              count(a.section_id)::int as sections, max(s.enrolled) as biggest,
+              coalesce(sum(extract(epoch from (t.end_time - t.start_time)) / 60 * length(t.days)), 0)::int as minutes
+         from course_scheduling.rooms r
+         join course_scheduling.schedule_assignments a on a.room_id = r.room_id and a.run_id = $1
+         join course_scheduling.sections s on s.section_id = a.section_id
+         left join course_scheduling.time_slots t on t.slot_id = a.slot_id
+        group by r.room_id order by r.room_id`, [runId]),
+    pool().query(
+      `select f.faculty_id, f.name, f.employment, 'employment' = any(f.estimated) as emp_guessed, f.max_credit_load,
+              'max_credit_load' = any(f.estimated) as load_guessed,
+              coalesce(sum(s.credits), 0)::float as credits, count(a.section_id)::int as sections,
+              count(a.section_id) filter (where s.slot_kind is not null and a.slot_id is null)::int as no_time,
+              (select count(*) from course_scheduling.faculty_availability v where v.faculty_id = f.faculty_id and v.kind = 'unavailable')::int as unavailable,
+              (select count(*) from course_scheduling.faculty_availability v where v.faculty_id = f.faculty_id and v.kind = 'preferred')::int as preferred,
+              (select case when bool_or(v.source = 'given') then 'given' when count(*) > 0 then 'mock' else 'none' end
+                 from course_scheduling.faculty_availability v where v.faculty_id = f.faculty_id) as availability
+         from course_scheduling.faculty f
+         join course_scheduling.schedule_assignments a on a.faculty_id = f.faculty_id and a.run_id = $1
+         join course_scheduling.sections s on s.section_id = a.section_id
+        group by f.faculty_id order by f.name`, [runId]),
+  ]);
+  return {
+    classes: cls.rows.map((r) => ({
+      id: r.section_id, title: r.title, credits: Number(r.credits), enrolled: r.enrolled, seats: r.seat_cap, seatsGuessed: r.seats_guessed,
+      mode: r.delivery_mode, subterm: r.subterm, days: r.days, start: r.st, end: r.et, needsTime: r.needs_time, room: r.room_id,
+      roomType: r.required_room_type, roomTypeGuessed: r.room_type_guessed, instructor: r.instructor,
+      labOf: r.linked_section_id, labOfGuessed: r.lab_guessed, offered: r.offered,
+    })),
+    rooms: rooms.rows.map((r) => ({
+      id: r.room_id, building: r.building_id, capacity: r.capacity, capacityGuessed: r.cap_guessed, type: r.room_type, typeGuessed: r.type_guessed,
+      sections: r.sections, hours: Math.round((r.minutes / 60) * 10) / 10, biggestClass: r.biggest,
+    })),
+    instructors: fac.rows.map((r) => ({
+      id: r.faculty_id, name: r.name, employment: r.employment, employmentGuessed: r.emp_guessed, maxLoad: Number(r.max_credit_load),
+      maxLoadGuessed: r.load_guessed, credits: r.credits, sections: r.sections, noTime: r.no_time,
+      unavailable: r.unavailable, preferred: r.preferred, availability: r.availability,
+    })),
+  };
+}

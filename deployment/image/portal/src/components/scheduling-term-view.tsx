@@ -1,14 +1,17 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ImportTermButton } from "@/components/scheduling-import";
+import { type Tab, TermBrowse } from "@/components/scheduling-term-browse";
 import { campusTime } from "@/lib/campus-time";
-import type { TermSummary } from "@/lib/course-scheduling";
+import type { termData, TermSummary } from "@/lib/course-scheduling";
 import { termName } from "@/lib/timetable-export";
 import { cn } from "@/lib/utils";
 
-type Props = ({ state: "off" | "empty" | "error" } | { state: "ok"; summary: TermSummary }) & { canImport: boolean };
+type Props = ({ state: "off" | "empty" | "error" } | { state: "ok"; summary: TermSummary; data: Awaited<ReturnType<typeof termData>> })
+  & { canImport: boolean; tab: Tab };
 
 const when = (iso: string) => campusTime(iso, { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" });
 
@@ -38,6 +41,7 @@ function Section({ title, blurb, children }: { title: string; blurb: string; chi
 
 export function SchedulingTermView(props: Props) {
   const router = useRouter();
+  const [tab, setTab] = useState<Tab>(props.tab);
   const header = (
     <div className="flex flex-wrap items-end gap-4">
       <div className="flex-1">
@@ -118,7 +122,10 @@ export function SchedulingTermView(props: Props) {
         <Stat n={t.guessed.labLinks} label="Lab to lecture links guessed" tone="guessed" />
       </Section>
 
-      <p className="text-xs text-muted-foreground">Browsing the classes, rooms and instructors one by one comes next on this page.</p>
+      <TermBrowse tab={tab} runId={latest.runId} {...props.data} onTab={(v) => {
+        setTab(v);
+        window.history.replaceState(null, "", `/scheduling/term?${new URLSearchParams({ term: t.term, tab: v })}`);
+      }} />
     </div>
   );
 }
