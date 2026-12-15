@@ -5,7 +5,7 @@ import { callerFromChatId } from "../internal-actor";
 import { enqueue, idempotencyKey } from "../jobs/engine";
 import { createPending } from "../pending-actions";
 import { getWorker, workerPolicyOf } from "../stack/workers";
-import { roomFormEmbed, roomResultsEmbed } from "./embeds";
+import { finishedRead } from "./finished-answers";
 import { decide } from "./rules";
 import { ToolError, type Args } from "./registry";
 
@@ -62,14 +62,9 @@ export async function callTool(chatId: unknown, toolId: string, args: Args, opts
   }
   try {
     if (tool.risk === "read") {
-      const data = (await tool.run!(actor, args)) as Record<string, unknown>;
+      // A runtime without tool modules of its own (Strands) gets the forms as embeds and the same answers the Open WebUI modules give.
+      const data = opts.embeds ? await finishedRead(actor, tool, args) : ((await tool.run!(actor, args)) as Record<string, unknown>);
       await record(actor.tenantId, actor.id, ctx.runId, tool.id, "allow", "ok", undefined, ms());
-      // A runtime that cannot build its own forms (Strands) asks for them here; the Open WebUI tool modules build theirs.
-      if (opts.embeds && tool.id === "rooms.form") data.embed = roomFormEmbed((data.buildings as string[]) ?? [], (data.needs as string[]) ?? []);
-      if (opts.embeds && tool.id === "rooms.search") {
-        const n = Array.isArray(args.needs) ? (args.needs as unknown[]).filter((x): x is string => typeof x === "string") : [];
-        data.embed = roomResultsEmbed((data.rooms as never) ?? [], String(data.note ?? ""), { purpose: String(args.purpose ?? "Room request"), date: String(args.date ?? ""), start_time: String(args.start_time ?? ""), end_time: String(args.end_time ?? ""), people: Number(args.people) || 1, needs: n });
-      }
       return { status: 200, body: data };
     }
     // write: prepare only. The person's click in the Digi UI commits it.

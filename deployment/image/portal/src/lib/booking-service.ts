@@ -140,6 +140,18 @@ export async function searchAvailable(tenantId: string, q: { date: string; start
   return searchRooms(rooms, { people: q.people, building: q.building, needs: q.needs }, (id) => busy.has(id));
 }
 
+/** Whether one room is free for a slot, by the same rule as a request (events and waiting or approved requests make it busy), or the slot has passed. */
+export async function roomState(tenantId: string, roomId: string, q: { date: string; start: string; end: string }): Promise<"free" | "busy" | "past"> {
+  const { s, e } = checkSlot(q.date, q.start, q.end);
+  return withTenant(tenantId, async (c) => {
+    const { tz } = await settings(c, tenantId);
+    const past = (await c.query(`select (($1::date + $2::time) at time zone $3) < now() as past`, [q.date, s, tz])).rows[0].past;
+    if (past) return "past";
+    await expireStale(c, tenantId);
+    return (await busyRoomIds(c, tz, q.date, s, e)).has(roomId) ? "busy" : "free";
+  });
+}
+
 /* ------------------------------------------------------------------ requesting */
 type BookingInput = { roomId?: string; roomName?: string; date: string; start: string; end: string; purpose: string; people: number; needs?: string[] };
 /** Runs inside the booking transaction after the room and time have been checked, before the row is added (used by the approved override). */

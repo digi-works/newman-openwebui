@@ -159,7 +159,17 @@ Run from the `deployment/aws` folder. `.env` and the data volumes are never touc
 4. If the update changed Digi's instructions (listed under **This update**), add the new lines by hand in Open WebUI > Workspace > Models > Digi > System prompt. `connect-owui.py` never changes the prompt of an existing Digi.
 5. Check: sign in, open **Settings > AI connection** (Open WebUI should show as connected), and ask Digi a question in **New chat**.
 
-### This update: course scheduling Part 2 and the Strands runtime (QA instance only)
+### This update: Strands answers like Open WebUI (QA instance only)
+- Portal image only. On Strands, Digi now has the same tools, answers and instructions as on Open WebUI: campus events, calendar invites, checking one named room, and looking a room up by name. Open WebUI is not changed.
+- Nothing to change in `.env`, `docker-compose.yml`, the Caddyfile, Open WebUI, the tool modules or Digi's instructions; the scheduler and Strands images stay as they are. Run:
+  ```bash
+  git pull
+  docker load -i ../image/digiworks-portal.tar.gz
+  docker compose --profile scheduler --profile strands up -d
+  ```
+  (or plain `docker compose up -d` if `.env` has `COMPOSE_PROFILES=scheduler,strands`). Check: sign in and ask Digi a question in **New chat**.
+
+### Earlier update: course scheduling Part 2 and the Strands runtime (QA instance only)
 **QA instance only. Do not deploy this update to production until QA has signed it off.** Full steps and checks: [`QA-UPDATE.md`](QA-UPDATE.md).
 - Portal image: Scheduling gets the **Term data** page (import Newman's term file with a preview; Classes, Rooms and Instructors tabs), **Try** and **Apply** for suggested fixes, a redesigned **Timetable**, and **Export** (PDF, Excel, Word, CSV, Calendar; one view, everything, or several at once as a zip). No portal database migration.
 - New images: `../image/course-scheduler.tar.gz.part-aa` and `part-ab` (load with `cat ../image/course-scheduler.tar.gz.part-* | docker load`; split because GitHub refuses files over 100 MB) and `../image/strands-runtime.tar.gz`.

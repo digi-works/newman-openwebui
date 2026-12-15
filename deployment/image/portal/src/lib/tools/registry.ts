@@ -88,7 +88,9 @@ const TOOLS: ToolDef[] = [
     id: "bookings.list", description: "List bookings", risk: "read", permission: P.bookingsViewOwn, owuiToolId: "digi_bookings",
     async run(actor, a) {
       const viewAll = actor.permissions.includes("*") || actor.permissions.includes(P.bookingsViewAll);
-      const items = pickBookings(await listBookings(actor, viewAll), { ref: str(a.ref, 20), date: str(a.date, 10), status: str(a.status, 20), today: campusDate() })
+      // People see "Waiting" everywhere; the stored word is "Tentative" (the Open WebUI module maps it too)
+      const status = /^(waiting|pending|tentative)$/i.test(str(a.status, 20)) ? "Tentative" : str(a.status, 20);
+      const items = pickBookings(await listBookings(actor, viewAll), { ref: str(a.ref, 20), date: str(a.date, 10), status, today: campusDate() })
         // Who asked for it, as the Bookings page's Requester column shows it (QA DEF-61).
         .map(({ ref, date: d, start, end, room, building, purpose, status: s, requestedBy, email }) => ({ ref, date: d, start, end, room, building, purpose, status: s, requestedBy, email }));
       return { items: items.slice(0, 40) };
