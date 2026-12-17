@@ -1,3 +1,4 @@
+import { weekdayOf } from "../campus-time";
 import { getRooms, roomState, searchAvailable, type Actor } from "../booking-service";
 import type { Room } from "../rooms";
 import { roomFormEmbed, roomResultsEmbed } from "./embeds";
@@ -9,6 +10,7 @@ import { findRooms, listRoomsAnswer, roomCheckAnswer, roomNames } from "./room-l
  * room lists as embeds, and the same plain answers (aws/owui-tools/*.py). So both runtimes see the same words and follow the same rules.
  * Writes are not here: their "prepared, press Confirm" answer is already the gateway's own.
  */
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
 const SHOWN_STATUS: Record<string, string> = { Tentative: "Waiting" };
 
@@ -16,9 +18,31 @@ type Booking = { ref: string; date: string; start: string; end: string; room: st
 type Queued = { ref: string; room: string; date: string; start: string; end: string; people: number; purpose: string; requestedBy: string };
 type Event = { date: string; start: string; end: string; name: string; location?: string };
 
-export async function finishedRead(actor: Actor, tool: ToolDef, args: Args): Promise<Record<string, unknown>> {
+/** An end time one hour after start ("14:00" -> "15:00"), capped at 23:59; empty if start is unreadable. */
+export function hourAfter(start: string): string {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(start.trim());
+  if (!m) return "";
+  const t = Math.min(Number(m[1]) * 60 + Number(m[2]) + 60, 23 * 60 + 59);
+  return `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`;
+}
+
+/** A room question without an end time or a group size is answered for one hour and any size, and says so (QA RT-07). */
+function withRoomDefaults(args: Args): { args: Args; assumed: string[] } {
+  const a = { ...args }, assumed: string[] = [];
+  if (!str(a.end_time) && hourAfter(str(a.start_time))) {
+    a.end_time = hourAfter(str(a.start_time));
+    assumed.push(`no end time was given, so one hour (${str(a.start_time)} to ${a.end_time}) was used`);
+  }
+  if (a.room === undefined && !(Number(a.people) >= 1)) { a.people = 1; assumed.push("no group size was given, so rooms of any size were included"); }
+  if (a.room === undefined && !str(a.purpose)) a.purpose = "Room availability";
+  return { args: a, assumed };
+}
+
+export async function finishedRead(actor: Actor, tool: ToolDef, given: Args): Promise<Record<string, unknown>> {
+  const { args, assumed } = tool.id === "rooms.search" ? withRoomDefaults(given) : { args: given, assumed: [] as string[] };
+  const said = assumed.length ? ` Tell the person: ${assumed.join("; ")}.` : "";
   // check_room_availability: one named room, by the booking engine's own rule
-  if (tool.id === "rooms.search" && str(args.room)) return { answer: await checkRoom(actor, args) };
+  if (tool.id === "rooms.search" && str(args.room)) return { answer: (await checkRoom(actor, args)) + said };
   if (tool.id === "rooms.list") {
     return { answer: listRoomsAnswer(await getRooms(actor.tenantId), { building: str(args.building), minCapacity: Number(args.min_capacity) || 0, room: str(args.room) }) };
   }
@@ -34,7 +58,7 @@ export async function finishedRead(actor: Actor, tool: ToolDef, args: Args): Pro
         embed: roomResultsEmbed(rooms, note, { purpose: str(args.purpose) || "Room request", date: str(args.date), start_time: str(args.start_time), end_time: str(args.end_time), people: Number(args.people) || 1, needs }),
         status: "displayed", step: 2, rooms_found: rooms.length, free_rooms_shown: rooms.map((r) => r.name), note,
         important: "Only the rooms in free_rooms_shown are known to be free. A room missing from it may be taken; use check_room_availability before saying anything about a specific room.",
-        writes_performed: false,
+        writes_performed: false, ...(assumed.length ? { assumed: `Say in one short sentence: ${assumed.join("; ")}.` } : {}),
       };
     }
     case "bookings.list": {
@@ -51,10 +75,11 @@ export async function finishedRead(actor: Actor, tool: ToolDef, args: Args): Pro
     }
     case "events.search": {
       const items = (data.items as Event[]) ?? [];
-      const span = `${data.from ?? str(args.from_date)} to ${data.to ?? str(args.to_date)}`;
+      const from = String(data.from ?? str(args.from_date)), to = String(data.to ?? str(args.to_date));
+      const span = DAY.test(from) && DAY.test(to) ? `${weekdayOf(from)} ${from} to ${weekdayOf(to)} ${to}` : `${from} to ${to}`;
       if (!items.length) return { answer: `No events found in Digi for ${span}. Say so plainly; do not invent any. Student Life (events) or Athletics (games) can confirm.` };
-      const rows = items.map((i) => `- ${i.date} ${i.start} to ${i.end}: ${i.name}${i.location ? ` (${i.location})` : ""}`).join("\n");
-      return { answer: `Events ${span}:\n${rows}${data.more ? "\nThere are more; ask the person to narrow the dates or name." : ""}` };
+      const rows = items.map((i) => `- ${DAY.test(i.date) ? `${weekdayOf(i.date)} ` : ""}${i.date} ${i.start} to ${i.end}: ${i.name}${i.location ? ` (${i.location})` : ""}`).join("\n");
+      return { answer: `Events ${span} (only ones that have not ended yet):\n${rows}${data.more ? "\nThere are more; ask the person to narrow the dates or name." : ""}` };
     }
     default:
       return data;
