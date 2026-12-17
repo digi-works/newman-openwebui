@@ -159,7 +159,28 @@ Run from the `deployment/aws` folder. `.env` and the data volumes are never touc
 4. If the update changed Digi's instructions (listed under **This update**), add the new lines by hand in Open WebUI > Workspace > Models > Digi > System prompt. `connect-owui.py` never changes the prompt of an existing Digi.
 5. Check: sign in, open **Settings > AI connection** (Open WebUI should show as connected), and ask Digi a question in **New chat**.
 
-### This update: Strands answers like Open WebUI (QA instance only)
+### This update: fixes from the AI runtime comparison (QA instance only)
+- Portal image, both runtimes:
+  - "This week" is today to Sunday and "next week" Monday to Sunday, worked out by Digi and given to the AI with every weekday, so dates and weekdays are right; an event search without an end date covers 7 days, not 8 (RT-03, RT-04, RT-09).
+  - Questions about the Jets, games or fixtures find the athletics events instead of answering "no events" (RT-05).
+  - Digi and every worker politely decline off-topic requests such as writing code (RT-06).
+  - "Which rooms are free tomorrow at 2pm?" is answered at once for one hour and any size, saying what was assumed, instead of asking for an end time (RT-07).
+  - Lists of what is on leave out events that have already ended.
+- Tool modules: `digi_rooms` 0.5.1 (check_room_availability uses one hour when no end time is given). Run step 3 with `--update digi_rooms`. Check in Open WebUI > Workspace > Tools that Digi Rooms shows version 0.5.1.
+- Digi's instructions (step 4), in Open WebUI > Workspace > Models > Digi > System prompt:
+  - Under "Room requests", change the end of the check_room_availability line from `(ask for the end time if they did not give one).` to `(if they gave no end time, use one hour from the start and say so).`
+  - Add this line under "Room requests", after "Never say a room is booked…":
+    > - When someone asks which rooms are free at a time, without wanting to book yet, call find_available_rooms right away instead of asking questions: use "Room availability" as the purpose, one hour from the start if they gave no end time, and 1 person if they gave no group size. Say in one short sentence what you assumed.
+- Nothing to change in `.env`, `docker-compose.yml` or the Caddyfile; the scheduler and Strands images stay as they are. Run:
+  ```bash
+  git pull
+  docker load -i ../image/digiworks-portal.tar.gz
+  docker compose --profile scheduler --profile strands up -d
+  python3 connect-owui.py --update digi_rooms
+  ```
+  Then make the two prompt changes above. Check: ask Digi "What events are on this week?" (today to Sunday) and "Which rooms are available tomorrow at 2pm?" (a list, not a question).
+
+### Earlier update: Strands answers like Open WebUI (QA instance only)
 - Portal image only. On Strands, Digi now has the same tools, answers and instructions as on Open WebUI: campus events, calendar invites, checking one named room, and looking a room up by name. Open WebUI is not changed.
 - Nothing to change in `.env`, `docker-compose.yml`, the Caddyfile, Open WebUI, the tool modules or Digi's instructions; the scheduler and Strands images stay as they are. Run:
   ```bash
