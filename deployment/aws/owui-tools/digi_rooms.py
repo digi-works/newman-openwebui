@@ -297,7 +297,7 @@ document.querySelectorAll(".pick").forEach((b) => b.addEventListener("click", ()
         :param room: The room's name, e.g. D254.
         :param date: Date as YYYY-MM-DD.
         :param start_time: Start time as 24-hour HH:MM.
-        :param end_time: End time as 24-hour HH:MM. If the person gave no end time, ask for it first.
+        :param end_time: End time as 24-hour HH:MM. If the person gave no end time, use one hour after start_time and say so.
         """
         try:
             # the search does not refuse past times (only a request does), so check here; Newman runs on Central time

@@ -106,3 +106,34 @@ describe("the answers Strands reads back (as digi_rooms.py)", () => {
     assert.match(roomCheckAnswer(d254, q, "past"), /has already passed, so D254 cannot be booked then/);
   });
 });
+
+describe("room questions without an end time or a size (QA RT-07)", () => {
+  test("one hour after the start, capped at the end of the day", async () => {
+    const { hourAfter } = await import("@/lib/tools/finished-answers");
+    assert.equal(hourAfter("14:00"), "15:00");
+    assert.equal(hourAfter("9:30"), "10:30");
+    assert.equal(hourAfter("23:30"), "23:59");
+    assert.equal(hourAfter("2pm"), "");
+  });
+
+  test("Strands no longer has to ask for an end time or a size", () => {
+    const find = STRANDS_TOOLS.find((t) => t.name === "find_available_rooms")!, check = STRANDS_TOOLS.find((t) => t.name === "check_room_availability")!;
+    assert.deepEqual((find.input as { required: string[] }).required, ["purpose", "date", "start_time"]);
+    assert.deepEqual((check.input as { required: string[] }).required, ["room", "date", "start_time"]);
+    assert.doesNotMatch(JSON.stringify(STRANDS_TOOLS), /ask for it first/);
+    assert.doesNotMatch(DIGI_SYSTEM, /ask for the end time/);
+    assert.match(DIGI_SYSTEM, /which rooms are free at a time.*call find_available_rooms right away/);
+  });
+
+  test("the search runs for one hour and any size, and the model is told what was assumed", async () => {
+    const { finishedRead } = await import("@/lib/tools/finished-answers");
+    let seen: Record<string, unknown> = {};
+    const tool = { id: "rooms.search", description: "", risk: "read" as const, permission: "bookings.create" as never, owuiToolId: "digi_rooms",
+      run: async (_a: unknown, args: Record<string, unknown>) => { seen = args; return { rooms: [], note: "" }; } };
+    const out = await finishedRead({ id: "u1", tenantId: "t1", permissions: [] } as never, tool, { date: "2030-01-10", start_time: "14:00" });
+    assert.equal(seen.end_time, "15:00");
+    assert.equal(seen.people, 1);
+    assert.equal(seen.purpose, "Room availability");
+    assert.match(String(out.assumed), /one hour \(14:00 to 15:00\).*any size/);
+  });
+});

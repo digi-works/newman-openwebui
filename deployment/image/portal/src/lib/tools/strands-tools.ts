@@ -20,16 +20,17 @@ export const STRANDS_TOOLS: StrandsTool[] = [
   },
   {
     name: "find_available_rooms", gateway: "rooms.search",
-    description: "Find rooms that are free for a request (step 2 of 2). Call this right after the room request form is submitted.",
+    description: "Find rooms that are free for a request (step 2 of 2). Call this right after the room request form is submitted, or straight away when someone asks which rooms are free at a time.",
     input: obj({
-      purpose: str("What the booking is for."), date: str(DATE), start_time: str(START), end_time: str(END), people: int("Number of people.", 1),
+      purpose: str("What the booking is for, or \"Room availability\" if they are only asking."), date: str(DATE), start_time: str(START),
+      end_time: str("End time as 24-hour HH:MM, or empty for one hour from the start."), people: int("Number of people, or 1 if they did not say.", 1),
       building: str("Preferred building, or empty for no preference."), needs: list("Needs such as Display, Projector, Moveable seating, Whiteboard, Accessible entry."),
-    }, ["purpose", "date", "start_time", "end_time", "people"]),
+    }, ["purpose", "date", "start_time"]),
   },
   {
     name: "check_room_availability", gateway: "rooms.search",
     description: "Check whether ONE specific room is free at a date and time, using the same rules as booking (events and waiting or approved requests both make a room busy). Use it whenever someone asks if a named room is free or available, and before saying any specific room is free or taken. Never answer that from memory, from list_rooms, or from earlier messages.",
-    input: obj({ room: str("The room's name, e.g. D254."), date: str(DATE), start_time: str(START), end_time: str("End time as 24-hour HH:MM. If the person gave no end time, ask for it first.") }, ["room", "date", "start_time", "end_time"]),
+    input: obj({ room: str("The room's name, e.g. D254."), date: str(DATE), start_time: str(START), end_time: str("End time as 24-hour HH:MM. If the person gave no end time, leave it empty: one hour from the start is checked.") }, ["room", "date", "start_time"]),
   },
   {
     name: "list_rooms", gateway: "rooms.list",
