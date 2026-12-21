@@ -159,7 +159,22 @@ Run from the `deployment/aws` folder. `.env` and the data volumes are never touc
 4. If the update changed Digi's instructions (listed under **This update**), add the new lines by hand in Open WebUI > Workspace > Models > Digi > System prompt. `connect-owui.py` never changes the prompt of an existing Digi.
 5. Check: sign in, open **Settings > AI connection** (Open WebUI should show as connected), and ask Digi a question in **New chat**.
 
-### This update: fixes from the AI runtime comparison (QA instance only)
+### This update: complete event lists and campus time (QA instance only)
+- Portal image, both runtimes:
+  - Event and game lists include everything the search found: the AI is given the number found, told to leave none out, and searches again for each new events question (RT-05, reopened).
+  - "This weekend" is Saturday and Sunday, worked out by Digi.
+  - Event lists start with a line saying that times are campus time (US Central) and what time it is there now.
+- Tool modules: `digi_events` 0.2.1 (gives the number of events found). Check in Open WebUI > Workspace > Tools that Digi Events shows version 0.2.1.
+- Nothing to change in `.env`, `docker-compose.yml`, the Caddyfile or Digi's instructions; the scheduler and Strands images stay as they are. If the previous update is already in place, run:
+  ```bash
+  git pull
+  docker load -i ../image/digiworks-portal.tar.gz
+  docker compose --profile scheduler --profile strands up -d
+  python3 connect-owui.py --update digi_events
+  ```
+  Check in a new chat: "List all the Newman Jets athletics fixtures this week, home or away" and "What's going on this week?".
+
+### Earlier update: fixes from the AI runtime comparison (QA instance only)
 - Portal image, both runtimes:
   - "This week" is today to Sunday and "next week" Monday to Sunday, worked out by Digi and given to the AI with every weekday, so dates and weekdays are right; an event search without an end date covers 7 days, not 8 (RT-03, RT-04, RT-09).
   - Questions about the Jets, games or fixtures find the athletics events instead of answering "no events" (RT-05).
