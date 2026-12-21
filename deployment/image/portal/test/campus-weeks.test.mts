@@ -79,7 +79,7 @@ describe("staying on topic (QA RT-06)", () => {
 describe("past events are left out (QA: 'What's going on this week?')", () => {
   test("the note tells the model to list only events that have not ended, with the campus time now", () => {
     const note = buildContext({ tenantName: "Newman University", person: { name: "Sam", roles: [] }, history: [{ role: "user", content: "What's going on this week?" }], now: TUESDAY })[0].content;
-    assert.match(note, /list only events that have not ended yet: leave out anything that ended before 6:26 AM today or on an earlier day, even if a tool result or an earlier answer includes it/);
+    assert.match(note, /list only events that have not ended yet: leave out anything that ended before 6:26 AM today or on an earlier day, even if an earlier answer includes it/);
   });
 
   test("the events answer says it holds only events that have not ended", async () => {
@@ -87,6 +87,44 @@ describe("past events are left out (QA: 'What's going on this week?')", () => {
     const tool = { id: "events.search", description: "", risk: "read" as const, permission: "chat.use" as never, owuiToolId: "digi_events",
       run: async () => ({ from: "2026-12-15", to: "2026-12-20", more: false, items: [{ name: "SCOBUST meeting", type: "event", date: "2026-12-17", start: "14:00", end: "15:30", location: "" }] }) };
     const out = await finishedRead({ id: "u1", tenantId: "t1", permissions: [] } as never, tool, {});
-    assert.match(String(out.answer), /^Events Tuesday 2026-12-15 to Sunday 2026-12-20 \(only ones that have not ended yet\):/);
+    assert.match(String(out.answer), /^Events Tuesday 2026-12-15 to Sunday 2026-12-20 \(only ones that have not ended yet\)\. 1 found:/);
+  });
+});
+
+describe("no game is left out of the list (QA RT-05, reopened)", () => {
+  const THURSDAY = new Date("2026-12-17T18:00:00Z"); // Thursday noon on campus
+  const games = [
+    ["2026-12-17", "17:30", "19:30", "Women's Basketball at Northwest Missouri"], ["2026-12-17", "19:30", "21:30", "Men's Basketball at Northwest Missouri"],
+    ["2026-12-18", "13:00", "15:00", "Men's Basketball at Central Missouri"],
+    ["2026-12-20", "13:30", "15:30", "Women's Basketball at Missouri Western"], ["2026-12-20", "15:30", "17:30", "Men's Basketball at Missouri Western"],
+  ].map(([date, start, end, name]) => ({ name, type: "event", date, start, end, location: "" }));
+
+  test("the answer holds all five games and tells the model how many to list", async () => {
+    const { finishedRead } = await import("@/lib/tools/finished-answers");
+    const tool = { id: "events.search", description: "", risk: "read" as const, permission: "chat.use" as never, owuiToolId: "digi_events",
+      run: async () => ({ from: "2026-12-17", to: "2026-12-20", more: false, items: games }) };
+    const answer = String((await finishedRead({ id: "u1", tenantId: "t1", permissions: [] } as never, tool, {})).answer);
+    assert.match(answer, /5 found; list all 5, one row each, leaving none out:/);
+    assert.equal(answer.split("\n").filter((l) => l.startsWith("- ")).length, 5);
+    assert.match(answer, /- Friday 2026-12-18 13:00 to 15:00: Men's Basketball at Central Missouri/);
+  });
+
+  test("the note asks for every result and a new search, and gives the weekend's dates", () => {
+    const note = buildContext({ tenantName: "Newman University", person: { name: "Sam", roles: [] }, history: [{ role: "user", content: "Jets fixtures this week" }], now: THURSDAY })[0].content;
+    assert.match(note, /include every one the search returned, one row each/);
+    assert.match(note, /search again with its dates instead of reusing an earlier answer/);
+    assert.match(note, /"This weekend" means Saturday, December 19, 2026 \(2026-12-19\) to Sunday, December 20, 2026 \(2026-12-20\)\./);
+  });
+
+  test("on a Sunday the weekend is what is left of it", () => {
+    assert.deepEqual(campusWeeks(new Date("2026-12-20T18:00:00Z")).thisWeekend, { from: "2026-12-20", to: "2026-12-20" });
+  });
+});
+
+describe("event lists say which clock they use (QA: past events, reopened)", () => {
+  test("5:15 PM in India is 5:45 AM on campus, and the note has the model say so", () => {
+    const note = buildContext({ tenantName: "Newman University", person: { name: "Sam", roles: [] }, history: [{ role: "user", content: "What's going on this week?" }], now: new Date("2026-12-17T17:15:00+05:30") })[0].content;
+    assert.match(note, /Times are campus time \(US Central\)\. It is now Thursday, December 17 at 5:45 AM on campus\./);
+    assert.match(note, /leave out anything that ended before 5:45 AM today/);
   });
 });

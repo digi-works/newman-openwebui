@@ -2,7 +2,7 @@
 title: Digi Events
 author: Digiworks
 description: Campus events to look up, and calendar invites sent from the organisation's mailbox after the person confirms them in Digi.
-version: 0.2.0
+version: 0.2.1
 """
 
 from typing import Optional
@@ -48,7 +48,8 @@ class Tools:
             return f"No events found in Digi for {span}. Say so plainly; do not invent any. Student Life (events) or Athletics (games) can confirm."
         rows = "\n".join(f"- {i['date']} {i['start']} to {i['end']}: {i['name']}" + (f" ({i['location']})" if i.get("location") else "") for i in items)
         more = "\nThere are more; ask the person to narrow the dates or name." if body.get("more") else ""
-        return f"Events {span}:\n{rows}{more}"
+        found = "1 found" if len(items) == 1 else f"{len(items)} found; list all {len(items)}, one row each, leaving none out"
+        return f"Events {span} (only ones that have not ended yet). {found}:\n{rows}{more}"
 
     def send_calendar_invite(
         self, title: str, date: str, start_time: str, end_time: str, attendees: str, location: str = "", description: str = "",

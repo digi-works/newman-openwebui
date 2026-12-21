@@ -35,6 +35,7 @@ export function campusWeeks(at: Date = new Date()) {
   return {
     today,
     thisWeek: { from: today, to: sunday },
+    thisWeekend: { from: dow === 0 ? today : addDays(sunday, -1), to: sunday },
     nextWeek: { from: addDays(sunday, 1), to: addDays(sunday, 7) },
     weekAfterNext: { from: addDays(sunday, 8), to: addDays(sunday, 14) },
     next7Days: Array.from({ length: 7 }, (_, i) => addDays(today, i)),
