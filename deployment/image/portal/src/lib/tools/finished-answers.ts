@@ -79,7 +79,8 @@ export async function finishedRead(actor: Actor, tool: ToolDef, given: Args): Pr
       const span = DAY.test(from) && DAY.test(to) ? `${weekdayOf(from)} ${from} to ${weekdayOf(to)} ${to}` : `${from} to ${to}`;
       if (!items.length) return { answer: `No events found in Digi for ${span}. Say so plainly; do not invent any. Student Life (events) or Athletics (games) can confirm.` };
       const rows = items.map((i) => `- ${DAY.test(i.date) ? `${weekdayOf(i.date)} ` : ""}${i.date} ${i.start} to ${i.end}: ${i.name}${i.location ? ` (${i.location})` : ""}`).join("\n");
-      return { answer: `Events ${span} (only ones that have not ended yet):\n${rows}${data.more ? "\nThere are more; ask the person to narrow the dates or name." : ""}` };
+      const all = items.length === 1 ? "1 found" : `${items.length} found; list all ${items.length}, one row each, leaving none out`;
+      return { answer: `Events ${span} (only ones that have not ended yet). ${all}:\n${rows}${data.more ? "\nThere are more; ask the person to narrow the dates or name." : ""}` };
     }
     default:
       return data;
