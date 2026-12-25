@@ -24,6 +24,7 @@ from .model import ensure_columns, load_run, load_term
 
 CS = "course_scheduling."
 ACTUAL = "actual-timetable"
+ROLLOVER = "rollover"   # a timetable carried into a new term from an earlier one (scheduler.rollover); a starting point, like an original
 MAX_BYTES = 10 * 1024 * 1024
 COLUMNS = ["YR_CDE", "TRM_CDE", "CRS_CDE", "CRS_TITLE", "LAST_NAME", "FIRST_NAME", "ALL_DAYS", "ALL_BEGIN_TIMES", "ALL_END_TIMES",
            "LOCATION", "BUILDING", "ROOM", "CRS_ENROLLMENT", "SUBTERM_CDE", "FIRST_BEGIN_DTE", "LAST_END_DTE"]
@@ -151,6 +152,8 @@ def _section(r, term, courses, notes):
     title = clean(f"{r['CRS_TITLE'] or ''}{(r.get('CRS_TITLE_2') or '').rstrip() if clean(r.get('CRS_TITLE_2')) else ''}")
     last, first = clean(r["LAST_NAME"]), clean(r["FIRST_NAME"])
     teacher = None if (last, first) == ("Staff", "TBD") or not last else (slug(last, first), f"{first} {last}")
+    if "_TEACHER" in r:   # a rollover names the instructor by id, so the id stays as it is
+        teacher = r["_TEACHER"]
     meets = meetings(r)
     loc, bld, room = clean(r["LOCATION"]), clean(r["BUILDING"]), clean(r["ROOM"])
     sid = f"{term}-{course_id}-{code}"
@@ -186,7 +189,11 @@ def _section(r, term, courses, notes):
 
 def build(cur, content: bytes, file_name: str):
     """(data, notes): everything the file gives, and what is estimated from it, ready to write. Raises FileProblem with a plain message."""
-    raw = read_file(content)
+    return build_rows(cur, read_file(content), file_name, hashlib.sha256(content).hexdigest())
+
+
+def build_rows(cur, raw: list, file_name: str, digest: str):
+    """build() from rows already read: the file's, or a rollover's (scheduler.rollover)."""
     terms = {(r["YR_CDE"], r["TRM_CDE"]) for r in raw}
     if len(terms) != 1:
         raise FileProblem(f"The file holds {len(terms)} terms; export one term at a time.")
@@ -222,9 +229,12 @@ def build(cur, content: bytes, file_name: str):
         if s["room_id"]: room_secs[s["room_id"]].append(s)
     rooms, buildings = [], {}
     for rid, ss in sorted(room_secs.items()):
-        kind = ss[0]["room_kind"]
+        # a room's kind comes from all its classes: a campus classroom stays one when a partner-campus class is put in it
+        kinds = {s["room_kind"] for s in ss}
+        kind = kinds.pop() if len(kinds) == 1 else None
         if kind is None:
-            votes = Counter((room_type_for(courses[s["course_id"]]) if s["course_id"] in courses else "lecture") for s in ss)
+            campus = [s for s in ss if s["room_kind"] is None] or ss
+            votes = Counter((room_type_for(courses[s["course_id"]]) if s["course_id"] in courses else "lecture") for s in campus)
             votes.pop(None, None)
             kind = sorted(votes.items(), key=lambda kv: (-kv[1], kv[0] != "lecture", kv[0]))[0][0] if votes else "lecture"
         cap = max(s["seat_cap"] for s in ss)
@@ -302,7 +312,7 @@ def build(cur, content: bytes, file_name: str):
               f"(mostly graduate, 5000 and up); their credits come from the last digit of the course number.",
               "**Meets at a set time but no room named:** " + (", ".join(f"`{s['section_id']}`" for s in secs if s["delivery_mode"] == "IN_PERSON" and not s["room_id"]) or "none") + ".",
               f"**Lecture and lab pairs:** {linked} lab sections linked to a lecture section of their corequisite course (same section letter when there is one)."]
-    data = dict(term=term, file=file_name, digest=hashlib.sha256(content).hexdigest(),
+    data = dict(term=term, file=file_name, digest=digest,
                 slots=slots, buildings=sorted(buildings.items()), rooms=rooms, faculty=faculty, quals=sorted(quals), avail=avail, sections=secs,
                 pairs=sorted(pairs), groups=groups, gcourses=gcourses, actual=actual, source=source)
     return data, notes
@@ -328,7 +338,7 @@ def preview(cur, data, notes):
         return out
     ensure_columns(cur)
     out["timetables"] = cur.execute(f"select count(*) from {CS}schedule_runs where term_id = %s", (t,)).fetchone()[0]
-    base = cur.execute(f"select max(run_id) from {CS}schedule_runs where term_id = %s and solver_version = %s", (t, ACTUAL)).fetchone()[0]
+    base = cur.execute(f"select max(run_id) from {CS}schedule_runs where term_id = %s and solver_version = any(%s)", (t, [ACTUAL, ROLLOVER])).fetchone()[0]
     out["new_rooms"] = sorted({r[0] for r in data["rooms"]} - {r[0] for r in cur.execute(f"select room_id from {CS}rooms")})
     out["new_instructors"] = sorted({f[1] for f in data["faculty"]} - {r[0] for r in cur.execute(f"select name from {CS}faculty")})
     if base is None:
@@ -352,7 +362,7 @@ def preview(cur, data, notes):
 
 # ---------- importing ----------
 
-def merge(cur, data, by: str):
+def merge(cur, data, by: str, *, kind: str = ACTUAL, extra: dict | None = None):
     """Imports the file as a new original timetable of its term, beside what is there; checks it and stores its findings.
     Returns (run_id, summary). Needs course_scheduling to exist (the first term is loaded with real/load_real.py --rebuild)."""
     from .check import findings_with_fixes, save_findings   # here to keep this module light for the loader's dry run
@@ -366,24 +376,34 @@ def merge(cur, data, by: str):
 
     cur.executemany(f"insert into {CS}time_slots (slot_id, days, start_time, end_time, kind) values (%s, %s, %s, %s, %s) on conflict (slot_id) do update set is_active = true", data["slots"])
     cur.executemany(f"insert into {CS}buildings (building_id, name, campus) values (%s, %s, %s) on conflict do nothing", [(b, b, c) for b, c in data["buildings"]])
-    # a room's capacity and type are only replaced while they are still guesses; a guessed capacity only grows (other terms use the room too)
-    cur.executemany(f"""insert into {CS}rooms as r (room_id, building_id, capacity, room_type, estimated) values (%s, %s, %s, %s, %s)
+    # a room's capacity and type are only replaced while they are still guesses; a guessed capacity only grows (other terms use the room too).
+    # A rollover changes no room that exists: its classes come from a timetable, not from Newman's file, so they say nothing new about rooms.
+    if kind == ROLLOVER:
+        cur.executemany(f"""insert into {CS}rooms (room_id, building_id, capacity, room_type, estimated) values (%s, %s, %s, %s, %s)
+                            on conflict (room_id) do update set is_active = true""", data["rooms"])
+    else:
+        cur.executemany(f"""insert into {CS}rooms as r (room_id, building_id, capacity, room_type, estimated) values (%s, %s, %s, %s, %s)
                         on conflict (room_id) do update set is_active = true,
                           capacity  = case when 'capacity'  = any(r.estimated) then greatest(r.capacity, excluded.capacity) else r.capacity end,
                           room_type = case when 'room_type' = any(r.estimated) then excluded.room_type else r.room_type end""", data["rooms"])
+    # likewise a rollover leaves instructors and their availability as they are, and only adds ones that are new
+    fids = [f[0] for f in data["faculty"]]
+    known = {r[0] for r in cur.execute(f"select faculty_id from {CS}faculty where faculty_id = any(%s)", (fids,))} if kind == ROLLOVER else set()
     cur.executemany(f"""insert into {CS}faculty as f (faculty_id, name, department_id, employment, max_credit_load, campus, estimated) values (%s, %s, %s, %s, %s, %s, %s)
                         on conflict (faculty_id) do update set is_active = true, name = excluded.name,
                           department_id   = coalesce(excluded.department_id, f.department_id),
                           employment      = case when 'employment' = any(f.estimated) then excluded.employment else f.employment end,
                           max_credit_load = case when 'max_credit_load' = any(f.estimated) then greatest(f.max_credit_load, excluded.max_credit_load) else f.max_credit_load end""",
-                    data["faculty"])
+                    [f for f in data["faculty"] if f[0] not in known])
+    if known:
+        cur.execute(f"update {CS}faculty set is_active = true where faculty_id = any(%s)", (list(known),))
     cur.executemany(f"insert into {CS}faculty_qualifications (faculty_id, subject, course_id) values (%s, %s, %s) on conflict do nothing", data["quals"])
     # made-up availability is made up again around this term's classes; availability someone gave (source 'given') is kept as it is
-    fids = [f[0] for f in data["faculty"]]
+    fids = [f for f in fids if f not in known]
     cur.execute(f"delete from {CS}faculty_availability where source = 'mock' and faculty_id = any(%s)", (fids,))
     given = {r[0] for r in cur.execute(f"select distinct faculty_id from {CS}faculty_availability where faculty_id = any(%s)", (fids,))}
     cur.executemany(f"insert into {CS}faculty_availability (faculty_id, days, start_time, end_time, kind, source) values (%s, %s, %s, %s, %s, 'mock')",
-                    [a for a in data["avail"] if a[0] not in given])
+                    [a for a in data["avail"] if a[0] not in given and a[0] not in known])
 
     cols = ["section_id", "course_id", "section_code", "seat_cap", "credits", "delivery_mode", "campus", "slot_kind", "required_room_type",
             "subterm", "first_date", "last_date", "enrolled", "estimated"]
@@ -404,11 +424,13 @@ def merge(cur, data, by: str):
     cur.executemany(f"insert into {CS}source_sections values ({', '.join(['%s'] * 16)})", data["source"])
 
     placed = sum(1 for a in data["actual"] if a[4])
+    original = kind == ACTUAL   # the university's own timetable counts as approved; a rollover is a draft to work on
+    settings = {"source_file": data["file"], "imported": original, "removed_sections": removed, **(extra or {})}
     run_id = cur.execute(f"""insert into {CS}schedule_runs (term_id, input_hash, settings, solver_version, status, plan_status, placed_count, unplaced_count,
                                  created_by, approved_by, approved_at)
-                             values (%s, %s, %s, %s, 'done', 'approved', %s, %s, %s, 'the university (as run)', now()) returning run_id""",
-                         (t, data["digest"], Jsonb({"source_file": data["file"], "imported": True, "removed_sections": removed}), ACTUAL,
-                          placed, len(data["actual"]) - placed, by[:80])).fetchone()[0]
+                             values (%s, %s, %s, %s, 'done', %s, %s, %s, %s, %s, case when %s then now() end) returning run_id""",
+                         (t, data["digest"], Jsonb(settings), kind, "approved" if original else "draft",
+                          placed, len(data["actual"]) - placed, by[:80], "the university (as run)" if original else None, original)).fetchone()[0]
     cur.executemany(f"insert into {CS}schedule_assignments (run_id, section_id, slot_id, room_id, faculty_id, placed, reason) values (%s, %s, %s, %s, %s, %s, %s)",
                     [(run_id, *a) for a in data["actual"]])
 

@@ -2,34 +2,41 @@
 
 import { useCallback, useMemo, useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, MousePointerClick, X } from "lucide-react";
+import { AlertTriangle, MousePointerClick, MoveRight, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { MoveClassDialog } from "@/components/scheduling-move-dialog";
 import { ExportMenu } from "@/components/scheduling-export-menu";
-import { RunPicker } from "@/components/scheduling-run-picker";
+import { LatestTag, RunPicker } from "@/components/scheduling-run-picker";
+import { latestDrafts } from "@/lib/scheduling-runs";
 import { SegmentedTabs } from "@/components/segmented-tabs";
 import type { Run } from "@/lib/course-scheduling";
 import { ruleTitle, sectionName } from "@/lib/scheduling-issues";
-import { type Block, DAY_NAME, DAYS, type Meeting, type View, hasClash, hours, layout, options, pick, time12 } from "@/lib/timetable";
+import { type Block, DAY_NAME, DAYS, type Meeting, type View, dayNames, hasClash, hours, layout, options, pick, time12 } from "@/lib/timetable";
 import { cn } from "@/lib/utils";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { SemesterCrumb } from "@/components/scheduling-ui";
 
 type Groups = Record<string, { label: string; courses: string[] }>;
 type Props =
   | { state: "off" | "empty" | "error" }
-  | { state: "ok"; runs: Run[]; run: Run; rows: Meeting[]; groups: Groups; view: View; choice: string | null };
+  | { state: "ok"; runs: Run[]; run: Run; rows: Meeting[]; groups: Groups; view: View; choice: string | null; canMove?: boolean };
 
 const VIEWS: { value: View; label: string }[] = [
   { value: "instructor", label: "Instructor" }, { value: "room", label: "Room" }, { value: "subject", label: "Subject" }, { value: "group", label: "Student group" },
 ];
 const PX = 1.05;   // pixels per minute
 
-function Title() {
+function Title({ latest, term }: { latest?: boolean; term?: string }) {
   return (
     <div>
-      <h1 className="text-2xl font-semibold tracking-tight">Timetable</h1>
-      <p className="text-sm text-muted-foreground">The week for one room, instructor, subject or student group. Click a class to see why it is there.</p>
+      <SemesterCrumb term={term} />
+      <h1 className="mt-1 flex items-center gap-2.5 text-3xl font-semibold tracking-tight">Timetable{latest && <LatestTag label="Latest draft" />}</h1>
+      <p className="text-sm text-muted-foreground">The week for one room, instructor, subject or student group. Hover a class to see its room; click it for details.</p>
     </div>
   );
 }
 
+const place = (m: Meeting) => m.room ?? (m.mode === "ONLINE_LIVE" ? "online, live" : m.mode === "ONLINE_ASYNC" ? "online" : "no room");
 const when = (m: Meeting) => (m.days && m.start && m.end ? `${m.days.split("").map((d) => DAY_NAME[d]).join(" ")} ${time12(m.start)} to ${time12(m.end)}` : "No set time");
 
 const PLAIN_REASON = new Set(["Kept as run.", "As run by the university", "No set time: kept as given."]);
@@ -38,8 +45,6 @@ const PLAIN_REASON = new Set(["Kept as run.", "As run by the university", "No se
 function whyHere(m: Meeting): string | null {
   const r = m.why ?? m.reason;
   if (r && !PLAIN_REASON.has(r)) return r.replace(/\b\d{4}[A-Z]{2}-[A-Z]+\d+-\w+\b/g, sectionName).replace(/\(was ([MTWRFSU]+)-(\d{2})(\d{2})-(\d{2})(\d{2})\)/, (_, d, a, b, c, e) => `(was ${d} ${time12(`${a}:${b}`)} to ${time12(`${c}:${e}`)})`);
-  if (r === "Kept as run.") return "where Newman had it; the solver didn't need to move it.";
-  if (r === "As run by the university") return "this is how Newman scheduled it.";
   return null;
 }
 
@@ -50,11 +55,11 @@ function Status({ m }: { m: Meeting }) {
   return <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300">No issues</span>;
 }
 
-function Details({ m, runId, onClose }: { m: Meeting | null; runId: number; onClose: () => void }) {
+function Details({ m, runId, onClose, onMove }: { m: Meeting | null; runId: number; onClose: () => void; onMove?: () => void }) {
   if (!m) {
     return (
       <aside className="flex items-center gap-3 rounded-2xl border border-dashed bg-card p-4 text-sm text-muted-foreground">
-        <MousePointerClick className="size-5 shrink-0" /> Click a class to see its details and why it is there.
+        <MousePointerClick className="size-5 shrink-0" /> Click a class to see its details.
       </aside>
     );
   }
@@ -72,12 +77,18 @@ function Details({ m, runId, onClose }: { m: Meeting | null; runId: number; onCl
       <div>
         <div className="font-medium">{m.title}</div>
         <div className="mt-1 text-muted-foreground">
-          {when(m)}{m.half && ` · ${m.half === "first" ? "first" : "second"} 8 weeks`} · {m.room ?? (m.mode === "ONLINE_LIVE" ? "online, live" : m.mode === "ONLINE_ASYNC" ? "online" : "no room")}
+          {m.meetings ? (
+            <>
+              {m.meetings.map((x, i) => <div key={i}>{dayNames(x.days)} {time12(x.start)} to {time12(x.end)}</div>)}
+              <div>{m.half && `${m.half === "first" ? "First" : "Second"} 8 weeks · `}{place(m)}</div>
+            </>
+          ) : <>{when(m)}{m.half && ` · ${m.half === "first" ? "first" : "second"} 8 weeks`} · {place(m)}</>}
         </div>
-        <div className="text-muted-foreground">{m.instructor ?? "No instructor yet (Staff TBD)"} · {m.enrolled ?? "?"} enrolled{m.roomCap ? ` · room seats ${m.roomCap}${m.roomCapGuessed ? " (est.)" : ""}` : ""}</div>
+        <div className="text-muted-foreground">{m.instructor ?? "No instructor yet (Staff TBD)"} · {m.enrolled ?? "?"} enrolled{m.roomCap ? ` · room seats ${m.roomCap}` : ""}</div>
         {m.together && <div className="text-violet-700 dark:text-violet-300">Taught together with other sections, as one class</div>}
       </div>
       {why && <p className="rounded-lg bg-muted/70 px-3 py-2"><span className="font-semibold">Why here:</span> {why}</p>}
+      {onMove && m.needsTime && <Button size="sm" variant="outline" onClick={onMove}><MoveRight /> Move this class</Button>}
       {hard.length > 0 && (
         <div className="rounded-lg border border-red-600/20 bg-red-50 px-3 py-2 dark:bg-red-950/30">
           <p className="mb-1 flex items-center gap-1.5 font-medium text-red-800 dark:text-red-300"><AlertTriangle className="size-3.5" /> Problems</p>
@@ -121,8 +132,11 @@ function BlockView({ b, top, view, onPick, active }: { b: Block; top: number; vi
   const together = b.members.length > 1;
   const width = 100 / b.lanes;
   const other = view === "room" ? m.instructor : view === "instructor" ? m.room : [m.room, m.instructor].filter(Boolean).join(" · ");
+  const sub = cn("truncate", active ? "text-primary-foreground/80" : "opacity-75");
+  const where = m.room ? [m.room, m.building && `${m.building} building`].filter(Boolean).join(" · ") : m.mode === "ONLINE_LIVE" ? "Online, live" : m.mode === "ONLINE_ASYNC" ? "Online" : "No room assigned";
   return (
-    <button onClick={() => onPick(m)} title={b.members.map((x) => `${sectionName(x.id)} ${x.title}`).join("\n")}
+    <Tooltip>
+    <TooltipTrigger delay={150} render={<button onClick={() => onPick(m)} aria-label={`${b.members.map((x) => `${sectionName(x.id)} ${x.title}`).join(", ")}. ${where}`} />}
       className={cn("absolute overflow-hidden rounded-md border px-1.5 py-1 text-left text-[11px] leading-tight shadow-sm transition-colors",
         active ? "border-primary bg-primary text-primary-foreground"
           : together ? "border-dashed border-violet-400 bg-violet-50 text-violet-900 hover:bg-violet-100 dark:bg-violet-950/40 dark:text-violet-200"
@@ -130,11 +144,12 @@ function BlockView({ b, top, view, onPick, active }: { b: Block; top: number; vi
         clash && "border-2 border-red-600")}
       style={{ top: (b.start - top) * PX, height: Math.max(18, (b.end - b.start) * PX - 2), left: `calc(${b.lane * width}% + 2px)`, width: `calc(${width}% - 4px)` }}>
       <div className="truncate font-mono font-semibold">{sectionName(m.id)}{together ? ` ×${b.members.length}` : ""}</div>
-      <div className={cn("truncate", active ? "text-primary-foreground/80" : "opacity-75")}>
-        {together ? "Taught together · " : ""}{time12(m.start!)}–{time12(m.end!)}{m.half ? ` · ${m.half === "first" ? "1st" : "2nd"} 8 wks` : ""}
-      </div>
-      {other && <div className={cn("truncate", active ? "text-primary-foreground/80" : "opacity-75")}>{other}</div>}
-    </button>
+      <div className={sub}>{together ? "Taught together · " : ""}{time12(m.start!)}–{time12(m.end!)}{m.half ? ` · ${m.half === "first" ? "1st" : "2nd"} 8 wks` : ""}</div>
+      {other && <div className={sub}>{other}</div>}
+    </TooltipTrigger>
+    {/* a small label outside the block: the room and its building */}
+    <TooltipContent side="top" className="px-2 py-1 text-[11px]">{where}</TooltipContent>
+    </Tooltip>
   );
 }
 
@@ -155,6 +170,7 @@ export function SchedulingTimetableView(props: Props) {
   const [view, setView] = useState<View>(ok ? props.view : "room");
   const [choice, setChoice] = useState<string | null>(ok ? props.choice : null);
   const [picked, setPicked] = useState<Meeting | null>(null);
+  const [moving, setMoving] = useState<Meeting | null>(null);
 
   const rows = useMemo(() => (ok ? props.rows : []), [ok, props]);
   const groups = useMemo(() => (ok ? props.groups : {}), [ok, props]);
@@ -183,7 +199,7 @@ export function SchedulingTimetableView(props: Props) {
   return (
     <div className="mx-auto flex w-full max-w-7xl flex-col gap-5">
       <div className="flex flex-wrap items-end gap-4">
-        <div className="flex-1"><Title /></div>
+        <div className="flex-1"><Title latest={latestDrafts(runs).has(run.id)} term={run.term} /></div>
         <RunPicker runs={runs} run={run} href={(id) => `/scheduling/timetable?run=${id}&view=${view}${key ? `&key=${encodeURIComponent(key)}` : ""}`} />
         <ExportMenu runId={run.id} view={view} choice={key} choiceLabel={opts.find((o) => o.value === key)?.label ?? null} choices={choicesFor} />
       </div>
@@ -222,12 +238,12 @@ export function SchedulingTimetableView(props: Props) {
         </div>
 
         <div className="flex flex-col gap-4 lg:sticky lg:top-4">
-          <Details m={picked} runId={run.id} onClose={() => setPicked(null)} />
+          <Details m={picked} runId={run.id} onClose={() => setPicked(null)} onMove={props.canMove && picked ? () => setMoving(picked) : undefined} />
           <NotPlaced here={unplaced} total={unplacedAll} runId={run.id} onPick={setPicked} />
           {noTime.length > 0 && (
             <aside className="rounded-2xl border bg-card p-4 text-sm">
               <h2 className="font-semibold">No set time <span className="font-normal text-muted-foreground">({noTime.length})</span></h2>
-              <p className="mb-2 text-xs text-muted-foreground">Online on their own time, or arranged (internships, applied lessons, clinicals). Not a problem.</p>
+              <p className="mb-2 text-xs text-muted-foreground">Online on their own time, or a flexible schedule set with the instructor (internships, applied lessons, clinicals). Not a problem.</p>
               <ul className="flex flex-wrap gap-1.5">
                 {noTime.slice(0, 30).map((m) => (
                   <li key={m.id}><button onClick={() => setPicked(m)} className="rounded-md border px-1.5 py-0.5 font-mono text-xs hover:bg-muted">{sectionName(m.id)}</button></li>
@@ -241,8 +257,9 @@ export function SchedulingTimetableView(props: Props) {
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Legend />
-        <p className="text-xs text-muted-foreground">To change a class, use its fixes in <Link href={`/scheduling/issues?run=${run.id}`} className="underline">Issues</Link>; moving a class by hand comes next.</p>
+        <p className="text-xs text-muted-foreground">{props.canMove ? "To change a class, click it and choose Move this class, or use the fixes in " : "To change a class, use its fixes in "}<Link href={`/scheduling/issues?run=${run.id}`} className="underline">Issues</Link>.</p>
       </div>
+      {props.canMove && <MoveClassDialog key={moving?.id ?? "none"} runId={run.id} sectionId={moving?.id ?? null} title={moving?.title ?? ""} onClose={() => setMoving(null)} />}
     </div>
   );
 }

@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import type { Run } from "@/lib/course-scheduling";
-import { groupRuns, madeBy, madeWhen } from "@/lib/scheduling-runs";
+import { groupRuns, latestDrafts, madeBy, madeWhen } from "@/lib/scheduling-runs";
 import { cn } from "@/lib/utils";
 
 /**
@@ -17,8 +17,10 @@ export function RunPicker({ runs, run, href }: { runs: Run[]; run: Run; href: (i
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
-  const { originals, drafts } = useMemo(() => groupRuns(runs, q), [runs, q]);
+  // only this semester's timetables: pick the semester on the Dashboard
+  const { originals, drafts } = useMemo(() => groupRuns(runs.filter((r) => r.term === run.term), q), [runs, run.term, q]);
   const first = originals[0] ?? drafts[0];
+  const latest = useMemo(() => latestDrafts(runs), [runs]);
 
   const choose = (id: number) => { setOpen(false); setQ(""); router.push(href(id)); };
 
@@ -45,7 +47,7 @@ export function RunPicker({ runs, run, href }: { runs: Run[]; run: Run; href: (i
             </div>
             <div className="max-h-80 overflow-y-auto py-1">
               {originals.length > 0 && <Group title="Original">{originals.map((r) => <Item key={r.id} r={r} current={r.id === run.id} href={href(r.id)} onPick={() => choose(r.id)} />)}</Group>}
-              {drafts.length > 0 && <Group title={`Drafts, newest first (${drafts.length})`}>{drafts.map((r) => <Item key={r.id} r={r} current={r.id === run.id} href={href(r.id)} onPick={() => choose(r.id)} />)}</Group>}
+              {drafts.length > 0 && <Group title={`Drafts, newest first (${drafts.length})`}>{drafts.map((r) => <Item key={r.id} r={r} latest={latest.has(r.id)} current={r.id === run.id} href={href(r.id)} onPick={() => choose(r.id)} />)}</Group>}
               {!first && <p className="px-3 py-6 text-center text-sm text-muted-foreground">No timetable matches &ldquo;{q}&rdquo;.</p>}
             </div>
           </Popover.Popup>
@@ -64,7 +66,12 @@ function Group({ title, children }: { title: string; children: React.ReactNode }
   );
 }
 
-function Item({ r, current, href, onPick }: { r: Run; current: boolean; href: string; onPick: () => void }) {
+/** Marks the newest draft of the term. */
+export const LatestTag = ({ label = "Latest" }: { label?: string }) => (
+  <span className="inline-flex shrink-0 items-center rounded-full bg-foreground px-2 py-0.5 text-[11px] font-medium leading-none text-background">{label}</span>
+);
+
+function Item({ r, current, latest, href, onPick }: { r: Run; current: boolean; latest?: boolean; href: string; onPick: () => void }) {
   return (
     <Link
       href={href} aria-current={current ? "page" : undefined}
@@ -72,7 +79,7 @@ function Item({ r, current, href, onPick }: { r: Run; current: boolean; href: st
       className={cn("flex items-center gap-3 px-3 py-2 text-sm hover:bg-muted focus-visible:bg-muted focus-visible:outline-none", current && "bg-muted/60")}>
       <Check className={cn("size-4 shrink-0", current ? "text-primary" : "invisible")} />
       <span className="min-w-0 flex-1">
-        <span className="block truncate font-medium">{r.label}</span>
+        <span className="flex items-center gap-2"><span className="truncate font-medium">{r.label}</span>{latest && <LatestTag />}</span>
         {!r.original && (
           <span className="block truncate text-xs text-muted-foreground" title={r.createdBy ?? undefined}>
             {madeWhen(r.createdAt)}{r.createdBy ? ` · ${madeBy(r.createdBy)}` : ""}

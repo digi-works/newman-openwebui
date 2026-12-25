@@ -2,9 +2,11 @@
 
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { FileSpreadsheet, Loader2, Upload } from "lucide-react";
+import { Loader2, Plus, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { SeasonIcon, SemesterPicker } from "@/components/scheduling-semester-picker";
+import type { Semester } from "@/lib/course-scheduling";
 import type { ImportPreview } from "@/lib/scheduler-api";
 import { changeText, hasChanges, previewHeadline, someSections } from "@/lib/scheduling-import";
 import { sectionName } from "@/lib/scheduling-issues";
@@ -30,12 +32,17 @@ async function post(file: File, mode: "preview" | "import") {
  * Import: the university's section list for one term (.xlsx). The file is read and compared first, and nothing is saved until Import is
  * pressed; then it becomes a new original timetable of its term, checked, and every timetable and draft already there stays.
  */
-export function ImportTermButton({ label = "Import term file" }: { label?: string }) {
+export function ImportTermButton({ label = "Import term file", semesters = [], term }: { label?: string; semesters?: Semester[]; term?: string }) {
   const router = useRouter();
   const input = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
-  const [step, setStep] = useState<Step>({ s: "choose" });
+  const first: Step = { s: "choose" };
+  const [step, setStep] = useState<Step>(first);
+  const [chosen, setChosen] = useState<string | undefined>(term ?? semesters[0]?.id);
   const busy = step.s === "reading" || step.s === "importing";
+  const chosenName = semesters.find((x) => x.id === chosen)?.name ?? (chosen ? termName(chosen) : "");
+  // the file says which term it is: it must be the semester picked
+  const wrongTerm = (p: ImportPreview) => !!chosen && semesters.length > 0 && p.term !== chosen;
 
   async function read(file: File) {
     setStep({ s: "reading", file });
@@ -55,23 +62,29 @@ export function ImportTermButton({ label = "Import term file" }: { label?: strin
   }
 
   return (
-    <Dialog open={open} onOpenChange={(o) => { if (busy) return; setOpen(o); if (o) setStep({ s: "choose" }); }}>
+    <Dialog open={open} onOpenChange={(o) => { if (busy) return; setOpen(o); if (o) { setStep(first); setChosen(term ?? semesters[0]?.id); } }}>
       <DialogTrigger render={<Button className="h-9" />}><Upload /> {label}</DialogTrigger>
       <DialogContent className="sm:max-w-xl">
         <DialogHeader>
-          <DialogTitle>Import a term file</DialogTitle>
-          <DialogDescription>
-            The university&apos;s section list for one term, as the .xlsx export. You see what it changes before anything is saved.
-          </DialogDescription>
+          <DialogTitle>Import a timetable</DialogTitle>
+          <DialogDescription>Pick the term, then add Newman&apos;s .xlsx section list for it. You see what it changes before anything is saved.</DialogDescription>
         </DialogHeader>
 
+        {semesters.length > 0 && (step.s === "choose" || step.s === "reading") && (
+          <SemesterPicker semesters={semesters} current={chosen!} onChange={setChosen} className="h-10 w-full" />
+        )}
+        {semesters.length > 0 && chosen && (step.s === "preview" || step.s === "importing") && (
+          <div className="flex items-center gap-2 rounded-lg bg-muted/60 px-3 py-2 text-sm">
+            <SeasonIcon id={chosen} /> <span className="text-muted-foreground">Term</span> <span className="font-medium">{chosenName}</span>
+          </div>
+        )}
         {(step.s === "choose" || step.s === "reading") && (
           <div className="space-y-2">
             <button type="button" disabled={busy} onClick={() => input.current?.click()}
               className="flex w-full flex-col items-center gap-2 rounded-xl border border-dashed px-4 py-8 text-center hover:bg-muted/60 disabled:opacity-60">
               {step.s === "reading"
                 ? <><Loader2 className="size-6 animate-spin text-muted-foreground" /><span>Reading {step.file.name}…</span></>
-                : <><FileSpreadsheet className="size-6 text-muted-foreground" /><span className="font-medium">Choose the .xlsx file</span><span className="text-xs text-muted-foreground">Up to 10 MB, one term</span></>}
+                : <><span className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground"><Plus className="size-4" /> Import file</span><span className="text-xs text-muted-foreground">The .xlsx export for {chosenName || "the term"}, up to 10 MB</span></>}
             </button>
             <input ref={input} type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="hidden"
               onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void read(f); }} />
@@ -102,6 +115,7 @@ export function ImportTermButton({ label = "Import term file" }: { label?: strin
               Importing saves this file as a new original timetable of {termName(step.p.term)} and checks it. Every timetable and draft already there stays as it is.
               Room sizes, room types and instructor loads the file doesn&apos;t give are estimated, as before, and never replace real values.
             </p>
+            {wrongTerm(step.p) && <p role="alert" className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">This file is for {termName(step.p.term)}, not {chosenName}. Choose the right file, or change the term.</p>}
             {step.s === "preview" && step.error && <p role="alert" className="text-sm text-destructive">{step.error}</p>}
           </div>
         )}
@@ -111,7 +125,7 @@ export function ImportTermButton({ label = "Import term file" }: { label?: strin
         {(step.s === "preview" || step.s === "importing") && (
           <DialogFooter>
             <Button variant="outline" disabled={busy} onClick={() => setStep({ s: "choose" })}>Choose another file</Button>
-            <Button disabled={busy || !hasChanges(step.p)} onClick={() => void save(step.file, step.p)}>
+            <Button disabled={busy || !hasChanges(step.p) || wrongTerm(step.p)} onClick={() => void save(step.file, step.p)}>
               {step.s === "importing" ? <><Loader2 className="animate-spin" /> Importing and checking, about half a minute</> : hasChanges(step.p) ? "Import" : "Nothing to import"}
             </Button>
           </DialogFooter>

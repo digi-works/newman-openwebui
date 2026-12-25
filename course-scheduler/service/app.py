@@ -20,6 +20,8 @@ from pydantic import BaseModel, Field
 from scheduler.check import findings_with_fixes
 from scheduler.checker import HARD, Practices, check
 from scheduler.model import Assignment, database_url, load_run, load_term
+from scheduler.options import move_options
+from scheduler.rollover import Plan, rollover
 from scheduler.runs import CS, save_run, save_solver_draft, summarize
 from scheduler.solver import Settings, solve
 from scheduler.term_file import MAX_BYTES, FileProblem, build, merge, preview
@@ -64,6 +66,18 @@ class SolveRequest(BaseModel):
     fresh: bool = False
     time_limit: float = 60.0
     by: str = "portal"
+
+
+class RolloverRequest(BaseModel):
+    from_run: int
+    term: str = Field(pattern=r"^\d{4}(FA|SP|SU)$")
+    keep: bool = True
+    student_clashes: bool = True
+    preferences: bool = True
+    low_enrolment: int = Field(default=5, ge=0, le=100)
+    time_limit: float = 60.0
+    by: str = "portal"
+    dry_run: bool = True
 
 
 class ChangeRequest(BaseModel):
@@ -147,6 +161,19 @@ def _try(cur, run_id, changes):
     return term, new_rows, added, removed
 
 
+@app.get("/runs/{run_id}/sections/{section_id}/options", dependencies=[Depends(require_key)])
+def options(run_id: int, section_id: str):
+    """Moving one class by hand: the times and rooms that make sense for it in this timetable, and which are already busy. Saves nothing."""
+    with db() as (_, cur):
+        _run_or_404(cur, run_id)
+        term_id, rows = load_run(cur, run_id)
+        term = load_term(cur, term_id)
+        try:
+            return move_options(term, rows, section_id)
+        except KeyError:
+            raise HTTPException(404, f"Not a {term_id} section: {section_id}.")
+
+
 @app.post("/runs/{run_id}/try", dependencies=[Depends(require_key)])
 def try_change(run_id: int, req: ChangeRequest):
     """What a change would do, without saving anything: the hard problems it would add and the ones it would remove."""
@@ -201,3 +228,21 @@ async def import_term(request: Request, name: str = "term.xlsx", by: str = "port
             conn.commit()
             return {"run_id": run_id, "term": data["term"], "sections": len(data["sections"]), "summary": summary}
     return await run_in_threadpool(work)
+
+
+@app.post("/rollover", dependencies=[Depends(require_key)])
+def plan_next_term(req: RolloverRequest):
+    """Carries one timetable into a term that has none yet (scheduler.rollover). dry_run (the default) says what would happen and writes
+    nothing. Otherwise saves the new term's starting timetable and a first draft made from it by the solver, both checked."""
+    plan = Plan(keep=req.keep, student_clashes=req.student_clashes, preferences=req.preferences, low_enrolment=req.low_enrolment,
+                time_limit=max(1.0, min(req.time_limit, MAX_SECONDS)))
+    with db() as (conn, cur):
+        try:
+            out = rollover(cur, req.from_run, req.term, plan, by=req.by[:80], dry_run=req.dry_run)
+        except FileProblem as e:
+            raise HTTPException(422, str(e))
+        if req.dry_run:
+            conn.rollback()
+        else:
+            conn.commit()
+    return out

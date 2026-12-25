@@ -1,8 +1,10 @@
 import { Pool } from "pg";
 import { campusTime } from "./campus-time";
-import { category, type Finding, ruleTitle } from "./scheduling-issues";
-import { DAYS, hours, layout, type Meeting, pick, type View } from "./timetable";
-import { baseName, exportRecords, fileName, runLabels, toCsv, toIcs } from "./timetable-export";
+import { type Activity, activity } from "./scheduling-activity";
+import { type Affected, healthKey } from "./scheduling-health";
+import { type Category, category, type Finding, LOW_ENROLMENT, lowEnrolment, ruleTitle } from "./scheduling-issues";
+import { DAYS, hours, layout, type Meeting, pick, sourceMeetings, type View } from "./timetable";
+import { baseName, exportRecords, fileName, runLabels, termName, toCsv, toIcs } from "./timetable-export";
 import { type ExportDoc, toDocx, toPdf, toXlsx } from "./timetable-formats";
 
 /**
@@ -35,12 +37,18 @@ function pool(): Pool {
   return g.__schedPool;
 }
 
+/** Timetables a term starts from: Newman's own file, or a rollover from an earlier term (Plan next term). The rest are drafts. */
+const STARTS = ["actual-timetable", "rollover"];
+
 export type Run = {
   id: number; term: string; label: string; checked: boolean; findings: number;
-  original: boolean;          // the timetable the university ran, not a draft
+  original: boolean;          // where the term starts: the timetable the university ran, or a rollover; not a draft
   createdAt: string;          // ISO time the timetable was saved
   createdBy: string | null;   // who made it (an email for drafts made in the portal)
   clashes: number;            // real clashes, counted exactly as the Issues page counts them
+  byCategory: Record<Category, number>;        // every finding, by where the Issues page puts it
+  clashKinds: { rule: string; title: string; n: number }[];   // the real clashes by kind, most first
+  affected: Affected;                          // how many different classes each health parameter touches (see scheduling-health)
 };
 
 export type SectionInfo = {
@@ -66,9 +74,12 @@ const ymd = (d: Date | null) => (d ? `${d.getFullYear()}-${String(d.getMonth() +
 
 const PLAIN = new Set(["Kept as run.", "As run by the university", "The file gives no time, room or instructor", "No set time: kept as given."]);
 
+type Touched = Record<keyof Affected, Set<string>>;
+const sizes = (t?: Touched): Affected => ({ clash: t?.clash.size ?? 0, missing: t?.missing.size ?? 0, students: t?.students.size ?? 0, wishes: t?.wishes.size ?? 0 });
+
 /** Every timetable we have, newest first, with plain names (see runLabels). */
 export async function listRuns(): Promise<Run[]> {
-  const [{ rows }, counts] = await Promise.all([
+  const [{ rows }, counts, secs] = await Promise.all([
     pool().query(
       `select r.run_id, r.term_id, r.solver_version, r.created_at, r.created_by, count(v.violation_id)::int as n
          from course_scheduling.schedule_runs r left join course_scheduling.rule_violations v using (run_id)
@@ -76,16 +87,37 @@ export async function listRuns(): Promise<Run[]> {
     // one row per kind of finding, so real clashes are counted by the same rule the Issues page uses (category)
     pool().query(
       `select run_id, rule_code, severity, basis, count(*)::int as n from course_scheduling.rule_violations group by 1, 2, 3, 4`),
+    pool().query(
+      `select run_id, rule_code, severity, basis, array_agg(distinct sid) as sids
+         from course_scheduling.rule_violations, unnest(section_ids) as sid group by 1, 2, 3, 4`),
   ]);
+  const touched = new Map<number, Touched>();
+  for (const c of secs.rows) {
+    const id = Number(c.run_id), key = healthKey({ rule: c.rule_code, severity: c.severity, basis: c.basis });
+    if (!key) continue;
+    if (!touched.has(id)) touched.set(id, { clash: new Set(), missing: new Set(), students: new Set(), wishes: new Set() });
+    for (const sid of c.sids as string[]) touched.get(id)![key].add(sid);
+  }
   const clashes = new Map<number, number>();
+  const cats = new Map<number, Record<Category, number>>();
+  const kinds = new Map<number, Map<string, number>>();
   for (const c of counts.rows) {
-    if (category({ rule: c.rule_code, severity: c.severity, basis: c.basis }) === "clash") clashes.set(Number(c.run_id), (clashes.get(Number(c.run_id)) ?? 0) + c.n);
+    const id = Number(c.run_id), cat = category({ rule: c.rule_code, severity: c.severity, basis: c.basis });
+    if (!cats.has(id)) cats.set(id, { clash: 0, missing: 0, review: 0, guessed: 0, wish: 0, practice: 0 });
+    cats.get(id)![cat] += c.n;
+    if (cat !== "clash") continue;
+    clashes.set(id, (clashes.get(id) ?? 0) + c.n);
+    if (!kinds.has(id)) kinds.set(id, new Map());
+    kinds.get(id)!.set(c.rule_code, (kinds.get(id)!.get(c.rule_code) ?? 0) + c.n);
   }
   const names = runLabels(rows.map((r) => ({ id: Number(r.run_id), term: r.term_id, kind: r.solver_version })));
   return rows.map((r) => ({
     id: Number(r.run_id), term: r.term_id, findings: r.n, checked: r.n > 0, label: names.get(Number(r.run_id))!.label,
-    original: r.solver_version === "actual-timetable", createdAt: new Date(r.created_at).toISOString(), createdBy: r.created_by ?? null,
+    original: STARTS.includes(r.solver_version), createdAt: new Date(r.created_at).toISOString(), createdBy: r.created_by ?? null,
     clashes: clashes.get(Number(r.run_id)) ?? 0,
+    byCategory: cats.get(Number(r.run_id)) ?? { clash: 0, missing: 0, review: 0, guessed: 0, wish: 0, practice: 0 },
+    affected: sizes(touched.get(Number(r.run_id))),
+    clashKinds: [...(kinds.get(Number(r.run_id)) ?? new Map<string, number>())].map(([rule, n]) => ({ rule, title: ruleTitle(rule), n })).sort((a, b) => b.n - a.n),
   }));
 }
 
@@ -94,6 +126,12 @@ export async function issuesFor(runId: number): Promise<{ findings: Finding[]; s
   const { rows } = await pool().query(
     `select rule_code, severity, basis, section_ids, detail, fixes from course_scheduling.rule_violations where run_id = $1 order by violation_id`, [runId]);
   const findings: Finding[] = rows.map((r) => ({ rule: r.rule_code, severity: r.severity, basis: r.basis, sections: r.section_ids, detail: r.detail, fixes: r.fixes ?? [] }));
+  // classes at a set time with few or no students: listed for review, never moved by a suggested fix
+  const low = await pool().query(
+    `select s.section_id as id, s.enrolled from course_scheduling.sections s
+       join course_scheduling.schedule_assignments a on a.section_id = s.section_id and a.run_id = $1 and a.slot_id is not null
+      where s.is_active and s.slot_kind is not null and coalesce(s.enrolled, 0) < $2`, [runId, LOW_ENROLMENT]);
+  findings.push(...lowEnrolment(low.rows));
   const ids = [...new Set(findings.flatMap((f) => f.sections))];
   const sections: Record<string, SectionInfo> = {};
   if (ids.length) {
@@ -126,12 +164,14 @@ export async function timetableFor(runId: number): Promise<{ rows: Meeting[]; gr
     pool().query(
       `select s.section_id, s.course_id, coalesce(src.course_title, s.course_id) as title, s.enrolled, s.seat_cap, s.delivery_mode, s.slot_kind,
               s.first_date, s.last_date, t.days, to_char(t.start_time, 'HH24:MI') as st, to_char(t.end_time, 'HH24:MI') as et,
-              a.room_id, r.room_type, r.capacity as room_cap, 'capacity' = any(r.estimated) as room_cap_guessed, f.name as instructor, a.reason, cs.combine_id
+              src.days as src_days, src.begin_times as src_begins, src.end_times as src_ends,
+              a.room_id, r.room_type, b.name as building, r.capacity as room_cap, 'capacity' = any(r.estimated) as room_cap_guessed, f.name as instructor, a.reason, cs.combine_id
          from course_scheduling.sections s
          left join course_scheduling.schedule_assignments a on a.section_id = s.section_id and a.run_id = $1
          left join course_scheduling.source_sections src on src.section_id = s.section_id
          left join course_scheduling.time_slots t on t.slot_id = a.slot_id
          left join course_scheduling.rooms r on r.room_id = a.room_id
+         left join course_scheduling.buildings b on b.building_id = r.building_id
          left join course_scheduling.faculty f on f.faculty_id = a.faculty_id
          left join course_scheduling.combined_sections cs on cs.section_id = s.section_id
         where s.term_id = $2 and (${active} or a.section_id is not null)   -- no longer offered: only in the timetables that had it
@@ -154,9 +194,10 @@ export async function timetableFor(runId: number): Promise<{ rows: Meeting[]; gr
     return null;
   };
   const rows: Meeting[] = secs.rows.map((r) => ({
-    id: r.section_id, course: r.course_id, title: r.title, days: r.days, start: r.st, end: r.et, room: r.room_id, roomType: r.room_type, roomCap: r.room_cap ?? null, roomCapGuessed: !!r.room_cap_guessed,
+    id: r.section_id, course: r.course_id, title: r.title, days: r.days, start: r.st, end: r.et, room: r.room_id, roomType: r.room_type, building: r.building ?? null, roomCap: r.room_cap ?? null, roomCapGuessed: !!r.room_cap_guessed,
     instructor: r.instructor, enrolled: r.enrolled, seats: r.seat_cap, mode: r.delivery_mode, needsTime: !!r.slot_kind,
     half: half(r.first_date, r.last_date), together: r.combine_id, reason: r.reason && !PLAIN.has(r.reason) ? r.reason : null, why: r.reason ?? null,
+    meetings: sourceMeetings(r.src_days, r.src_begins, r.src_ends, r.days, r.st, r.et),
     problems: problems.get(r.section_id) ?? [], firstDate: ymd(r.first_date), lastDate: ymd(r.last_date),
   }));
   const groups: Record<string, { label: string; courses: string[] }> = {};
@@ -293,8 +334,9 @@ export type TermSummary = {
 
 export async function termSummary(wanted?: string): Promise<TermSummary | null> {
   const origs = (await pool().query(
-    `select run_id, term_id, created_at, created_by, settings->>'source_file' as file from course_scheduling.schedule_runs
-      where solver_version = 'actual-timetable' order by run_id desc`)).rows;
+    `select run_id, term_id, created_at, created_by, case when solver_version = 'actual-timetable' then settings->>'source_file' end as file,
+            settings->>'from_term' as rolled from course_scheduling.schedule_runs
+      where solver_version = any($1) order by run_id desc`, [STARTS])).rows;
   if (!origs.length) return null;
   const terms = [...new Set(origs.map((r) => r.term_id as string))].sort().reverse();
   const term = wanted && terms.includes(wanted) ? wanted : origs[0].term_id as string;
@@ -302,7 +344,7 @@ export async function termSummary(wanted?: string): Promise<TermSummary | null> 
   const names = runLabels(all.map((r) => ({ id: Number(r.run_id), term: r.term_id, kind: r.solver_version })));
   const imports = origs.filter((r) => r.term_id === term).map((r) => ({
     runId: Number(r.run_id), label: names.get(Number(r.run_id))!.label, at: new Date(r.created_at).toISOString(),
-    by: r.created_by === "real/load_real.py" ? "course scheduler team" : r.created_by ?? null, file: r.file ?? null,
+    by: r.created_by === "real/load_real.py" ? "course scheduler team" : r.created_by ?? null, file: r.file ?? (r.rolled ? `Rolled over from ${termName(r.rolled)}` : null),
   }));
   const run = imports[0].runId;
   const active = await offered("s");
@@ -347,6 +389,7 @@ export async function termSummary(wanted?: string): Promise<TermSummary | null> 
 /** One section on Term data > Classes, as the latest original timetable of its term has it. */
 export type TermClass = {
   id: string; title: string; credits: number; enrolled: number | null; seats: number; seatsGuessed: boolean; mode: string; subterm: string | null;
+  firstDate: string | null; lastDate: string | null;   // when the class runs, from the file (YYYY-MM-DD)
   days: string | null; start: string | null; end: string | null; needsTime: boolean; room: string | null; roomType: string | null;
   roomTypeGuessed: boolean; instructor: string | null; labOf: string | null; labOfGuessed: boolean; offered: boolean;
 };
@@ -367,6 +410,7 @@ export async function termData(term: string, runId: number): Promise<{ classes: 
   const [cls, rooms, fac] = await Promise.all([
     pool().query(
       `select s.section_id, coalesce(src.course_title, s.course_id) as title, s.credits, s.enrolled, s.seat_cap, s.delivery_mode, s.subterm,
+              to_char(s.first_date, 'YYYY-MM-DD') as first_date, to_char(s.last_date, 'YYYY-MM-DD') as last_date,
               'seat_cap' = any(s.estimated) as seats_guessed, s.slot_kind is not null as needs_time,
               s.required_room_type, 'required_room_type' = any(s.estimated) as room_type_guessed,
               s.linked_section_id, 'linked_section_id' = any(s.estimated) as lab_guessed, ${active} as offered,
@@ -404,7 +448,7 @@ export async function termData(term: string, runId: number): Promise<{ classes: 
   return {
     classes: cls.rows.map((r) => ({
       id: r.section_id, title: r.title, credits: Number(r.credits), enrolled: r.enrolled, seats: r.seat_cap, seatsGuessed: r.seats_guessed,
-      mode: r.delivery_mode, subterm: r.subterm, days: r.days, start: r.st, end: r.et, needsTime: r.needs_time, room: r.room_id,
+      mode: r.delivery_mode, subterm: r.subterm, firstDate: r.first_date, lastDate: r.last_date, days: r.days, start: r.st, end: r.et, needsTime: r.needs_time, room: r.room_id,
       roomType: r.required_room_type, roomTypeGuessed: r.room_type_guessed, instructor: r.instructor,
       labOf: r.linked_section_id, labOfGuessed: r.lab_guessed, offered: r.offered,
     })),
@@ -418,4 +462,47 @@ export async function termData(term: string, runId: number): Promise<{ classes: 
       unavailable: r.unavailable, preferred: r.preferred, availability: r.availability,
     })),
   };
+}
+
+/** One semester for the Dashboard's picker: its name, dates, and whether its term file has been imported. */
+export type Semester = { id: string; name: string; start: string | null; imported: boolean; drafts: number };
+
+/**
+ * Every semester to choose from, newest first: Newman's academic calendar (course_planning, read only) plus any term with a timetable.
+ * If the calendar can't be read, only the imported terms are listed.
+ */
+export async function semesters(): Promise<Semester[]> {
+  const runs = (await pool().query(
+    `select term_id, count(*) filter (where solver_version = any($1))::int as originals,
+            count(*) filter (where not solver_version = any($1))::int as drafts
+       from course_scheduling.schedule_runs group by term_id`, [STARTS])).rows;
+  const byTerm = new Map(runs.map((r) => [r.term_id as string, { imported: r.originals > 0, drafts: Number(r.drafts) }]));
+  let cal: { term_id: string; term_name: string; start_date: Date | null }[] = [];
+  try {
+    cal = (await pool().query(`select term_id, term_name, start_date from course_planning.academic_terms`)).rows;
+  } catch (e) {
+    console.error("scheduling semesters: calendar not readable", (e as Error).message);
+  }
+  const out = new Map<string, Semester>();
+  for (const c of cal) out.set(c.term_id, { id: c.term_id, name: c.term_name, start: c.start_date ? new Date(c.start_date).toISOString().slice(0, 10) : null, imported: false, drafts: 0 });
+  for (const [id, r] of byTerm) out.set(id, { ...(out.get(id) ?? { id, name: id, start: null }), imported: r.imported, drafts: r.drafts });
+  return [...out.values()].sort((a, b) => (b.start ?? b.id).localeCompare(a.start ?? a.id));
+}
+
+/** How many classes a term offers (for a timetable's health score). */
+export async function offeredCount(term: string): Promise<number> {
+  const active = await offered("s");
+  return Number((await pool().query(`select count(*) filter (where ${active})::int as n from course_scheduling.sections s where term_id = $1`, [term])).rows[0].n);
+}
+
+/** Everything done in course scheduling, newest first: imports, generated drafts, hand edits, approvals (see scheduling-activity). */
+export async function schedulingHistory(): Promise<Activity[]> {
+  const { rows } = await pool().query(
+    `select run_id, term_id, solver_version, created_at, created_by, approved_at, approved_by, settings
+       from course_scheduling.schedule_runs order by run_id`);
+  return activity(rows.map((r) => ({
+    id: Number(r.run_id), term: r.term_id, kind: r.solver_version, createdAt: new Date(r.created_at).toISOString(), createdBy: r.created_by ?? null,
+    approvedAt: r.approved_at ? new Date(r.approved_at).toISOString() : null, approvedBy: r.approved_by ?? null,
+    settings: typeof r.settings === "string" ? JSON.parse(r.settings) : r.settings ?? null,
+  })));
 }

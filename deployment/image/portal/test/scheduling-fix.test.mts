@@ -13,7 +13,7 @@ describe("applying a fix: what the page may send", () => {
 
   test("anything else is refused", () => {
     for (const bad of [null, {}, [], "x", [null], [{ slot_id: "x" }], [{ ...one, room_id: 5 }], [{ ...one, room_id: "a;b" }],
-      [one, one], Array.from({ length: 11 }, (_, i) => ({ ...one, section_id: `S${i}` }))]) {
+      [one, one], Array.from({ length: 31 }, (_, i) => ({ ...one, section_id: `S${i}` }))]) {
       assert.equal(parseChanges(bad), null, JSON.stringify(bad));
     }
   });

@@ -159,7 +159,25 @@ Run from the `deployment/aws` folder. `.env` and the data volumes are never touc
 4. If the update changed Digi's instructions (listed under **This update**), add the new lines by hand in Open WebUI > Workspace > Models > Digi > System prompt. `connect-owui.py` never changes the prompt of an existing Digi.
 5. Check: sign in, open **Settings > AI connection** (Open WebUI should show as connected), and ask Digi a question in **New chat**.
 
-### This update: complete event lists and campus time (QA instance only)
+### This update: course scheduling Dashboard, Plan next term and History (QA instance only)
+- Portal image, Scheduling section:
+  - **Dashboard** (new first page): term picker, health over drafts, timetables list, and **Plan next term**, which rolls a timetable into a later term; the scheduler makes the first draft and fixes its clashes.
+  - **Issues**: fixes are selected together and published as one draft; the bigger class in a clash is marked Priority; a **Needs review** list of classes with no or few students (under 5), which suggested fixes never move.
+  - **Timetable**: hover shows room and building; Move offers only free instructor times, rooms by building with an Available / All filter, and names the class in a busy room.
+  - **Term data**: a Starts filter by week, each class's dates, instructor load (full, can take more, over), "Flexible schedule" instead of "Arranged".
+  - **History**: a Course scheduling tab listing imports, rollovers, drafts, edits and approvals.
+  - No portal database migration in this update.
+- Course scheduler image: new `/rollover` call (Plan next term) and the class in a busy room on Move. A rollover never changes shared rooms or instructors.
+- Nothing to change in `.env`, `docker-compose.yml`, the Caddyfile, the tool modules or Digi's instructions; the Strands image stays as it is. If the previous update is already in place, run:
+  ```bash
+  git pull
+  docker load -i ../image/digiworks-portal.tar.gz
+  cat ../image/course-scheduler.tar.gz.part-* | docker load
+  docker compose --profile scheduler --profile strands up -d
+  ```
+  Check: sign in as an Admin, open **Scheduling > Dashboard** for Fall 2026; press **Plan next term** and see the preview (the preview saves nothing; only **Roll over** creates the new term).
+
+### Earlier update: complete event lists and campus time (QA instance only)
 - Portal image, both runtimes:
   - Event and game lists include everything the search found: the AI is given the number found, told to leave none out, and searches again for each new events question (RT-05, reopened).
   - "This weekend" is Saturday and Sunday, worked out by Digi.
