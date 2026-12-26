@@ -9,10 +9,11 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { AgentAvatar } from "@/components/agent-avatar";
 import { deleteChat, refreshChats, relativeDay, RETIRED_WORKER, timeLabel, useStore, visibleChats } from "@/lib/store";
 import type { Agent } from "@/lib/types";
+import { cn } from "@/lib/utils";
 
 const ORDER = ["Today", "Yesterday", "Earlier this week", "Older"];
 
-export function HistoryList({ agents }: { agents: Agent[] }) {
+export function HistoryList({ agents, embedded }: { agents: Agent[]; embedded?: boolean }) {
   const { chats, hydrated, failed } = useStore();
   const [q, setQ] = useState("");
   const [retrying, setRetrying] = useState(false);
@@ -29,12 +30,14 @@ export function HistoryList({ agents }: { agents: Agent[] }) {
     .forEach((c) => { const g = relativeDay(c.updatedAt); groups.set(g, [...(groups.get(g) ?? []), c]); });
 
   return (
-    <div className="mx-auto w-full max-w-3xl space-y-6">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">History</h1>
-          <p className="text-muted-foreground">Your past conversations with agents.</p>
-        </div>
+    <div className={cn("w-full space-y-6", !embedded && "mx-auto max-w-3xl")}>
+      <div className={cn("flex flex-col gap-4 sm:flex-row sm:items-end", embedded ? "sm:justify-end" : "sm:justify-between")}>
+        {!embedded && (
+          <div>
+            <h1 className="text-2xl font-semibold tracking-tight">History</h1>
+            <p className="text-muted-foreground">Your past conversations with agents.</p>
+          </div>
+        )}
         <div className="relative w-full sm:w-64">
           <Search className="absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input className="pl-8" placeholder="Search conversations" aria-label="Search conversations" value={q} onChange={(e) => setQ(e.target.value)} />

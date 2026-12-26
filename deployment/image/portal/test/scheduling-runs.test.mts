@@ -5,7 +5,9 @@ const { groupRuns, madeBy, madeWhen, matchesRun } = await import("@/lib/scheduli
 const { category } = await import("@/lib/scheduling-issues");
 
 const run = (id: number, label: string, o: Partial<{ original: boolean; createdBy: string | null; createdAt: string; clashes: number }> = {}) => ({
-  id, term: "2026FA", label, checked: true, findings: 0, original: false, createdAt: "2026-12-04T21:58:00Z", createdBy: "aakashj@digiworks.ai", clashes: 0, ...o,
+  id, term: "2026FA", label, checked: true, findings: 0, original: false, createdAt: "2026-12-04T21:58:00Z", createdBy: "aakashj@digiworks.ai", clashes: 0,
+  byCategory: { clash: 0, missing: 0, review: 0, guessed: 0, wish: 0, practice: 0 }, clashKinds: [],
+  affected: { clash: 0, missing: 0, students: 0, wishes: 0 }, ...o,
 });
 const RUNS = [
   run(1, "Newman's original (Fall 2026)", { original: true, createdBy: "load_real", clashes: 8 }),
@@ -40,5 +42,14 @@ describe("the timetable picker", () => {
     assert.equal(category({ rule: "ROOM_DOUBLE_BOOKED", severity: "hard", basis: "real" }), "clash");
     assert.equal(category({ rule: "ROOM_DOUBLE_BOOKED", severity: "hard", basis: "estimated" }), "guessed");
     assert.equal(category({ rule: "MISSING_ROOM", severity: "hard", basis: "real" }), "missing");
+  });
+});
+
+describe("the latest draft", async () => {
+  const { latestDrafts } = await import("@/lib/scheduling-runs");
+  test("is the newest draft of each term, never an original", () => {
+    const runs = [run(1, "orig", { original: true }), run(2, "d1"), run(7, "d3"), run(6, "d2"), { ...run(9, "spring original", { original: true }), term: "2027SP" }];
+    assert.deepEqual([...latestDrafts(runs)], [7]);
+    assert.deepEqual([...latestDrafts([run(1, "orig", { original: true })])], []);
   });
 });

@@ -18,3 +18,10 @@ export function groupRuns(runs: Run[], q = "") {
   const hits = runs.filter((r) => matchesRun(r, q));
   return { originals: hits.filter((r) => r.original), drafts: hits.filter((r) => !r.original).sort((a, b) => b.id - a.id) };
 }
+
+/** The newest draft of each term (by the order they were saved), to tag as Latest. Originals are never "latest". */
+export function latestDrafts(runs: Run[]): Set<number> {
+  const best = new Map<string, number>();
+  for (const r of runs) if (!r.original && r.id > (best.get(r.term) ?? 0)) best.set(r.term, r.id);
+  return new Set(best.values());
+}

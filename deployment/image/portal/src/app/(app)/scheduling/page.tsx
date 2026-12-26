@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 
-/** Scheduling opens on Issues, its only page so far. */
+/** Scheduling opens on the Overview: drafts, their status and the term's dashboard. */
 export default function SchedulingPage() {
-  redirect("/scheduling/issues");
+  redirect("/scheduling/overview");
 }

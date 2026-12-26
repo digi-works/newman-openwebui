@@ -12,6 +12,8 @@ export type Meeting = {
   end: string | null;
   room: string | null;
   roomType: string | null;
+  building?: string | null;
+  meetings?: { days: string; start: string; end: string }[] | null;   // when the days meet at different times, each one (from the file)      // the room's building, by name
   roomCap?: number | null;       // seats in the room
   roomCapGuessed?: boolean;      // the room's size is a guess until Newman sends real sizes
   instructor: string | null;
@@ -113,3 +115,27 @@ export const time12 = (hhmm: string) => {
   const [h, m] = hhmm.split(":").map(Number);
   return `${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")}${h < 12 ? "am" : "pm"}`;
 };
+
+/** Day letters as three-letter names: "MWF" -> "Mon Wed Fri", "MTWRF" -> "Mon–Fri", "R" -> "Thu". */
+export function dayNames(days: string): string {
+  const d = days.replace(/\s/g, "");
+  if (d === "MTWRF") return "Mon–Fri";
+  if (d === "MTWRFSU") return "Every day";
+  return d.split("").map((x) => DAY_NAME[x] ?? x).join(" ");
+}
+
+/** A sentence with day letters before a time ("to T 1:00 PM-4:00 PM") given day names instead ("to Tue 1:00 PM-4:00 PM"). */
+export const withDayNames = (text: string) => text.replace(/\b([MTWRFSU]{1,7}) (?=\d{1,2}:\d{2})/g, (_, d: string) => `${dayNames(d)} `);
+
+/**
+ * A class's meetings as the file gives them ("M; T", "08:00; 18:00", "08:50; 21:00"), only when the days meet at different times
+ * and the class is still at one of them (a draft that moved it shows just the new time). Otherwise null: one line says it all.
+ */
+export function sourceMeetings(days: string | null, begins: string | null, ends: string | null, at: string | null, start: string | null, end: string | null) {
+  if (!days || !begins || !ends || !days.includes(";")) return null;
+  const d = days.split(";").map((x) => x.trim()), b = begins.split(";").map((x) => x.trim().slice(0, 5)), e = ends.split(";").map((x) => x.trim().slice(0, 5));
+  if (d.length !== b.length || d.length !== e.length) return null;
+  const list = d.map((x, i) => ({ days: x, start: b[i], end: e[i] }));
+  if (new Set(list.map((x) => `${x.start}-${x.end}`)).size < 2) return null;
+  return list.some((x) => x.days === at && x.start === start && x.end === end) ? list : null;
+}

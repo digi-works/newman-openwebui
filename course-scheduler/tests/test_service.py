@@ -74,3 +74,30 @@ def test_generating_a_draft(client):
     assert r.status_code == 200
     out = r.json()
     assert out["summary"]["real_clashes"] == 0 and out["status"] in ("optimal", "feasible")
+
+
+def test_moving_a_class_by_hand_lists_its_options_and_saves_nothing(client):
+    before = len(client.get("/runs", headers=H).json())
+    out = client.get("/runs/1/sections/2026FA-ACCT2113-B/options", headers=H).json()
+    assert out["movable"] and out["slot_id"] and out["room_id"] == "DEMAT-D242"
+    assert any(t["current"] for t in out["times"]) and all(r["room_id"] for r in out["rooms"])
+    assert client.get("/runs/1/sections/NOPE/options", headers=H).status_code == 404
+    assert client.get("/runs/1/sections/2026FA-ACCT2113-B/options").status_code == 401
+    assert len(client.get("/runs", headers=H).json()) == before
+
+
+def test_planning_the_next_term_dry_run_writes_nothing_and_a_used_term_is_refused(client):
+    import psycopg
+    with psycopg.connect(model.database_url()) as conn, conn.cursor() as cur:
+        free = next((t for t, in cur.execute(
+            """select term_id from course_planning.academic_terms a where start_date > '2026-08-24'
+                and not exists (select 1 from course_scheduling.schedule_runs r where r.term_id = a.term_id) order by start_date""")), None)
+        before = cur.execute("select count(*) from course_scheduling.schedule_runs").fetchone()[0]
+    if free:
+        r = client.post("/rollover", headers=H, json={"from_run": 1, "term": free, "by": "test"})
+        assert r.status_code == 200, r.text
+        assert r.json()["sections"] > 500 and "low_enrolment" in r.json()
+    assert client.post("/rollover", headers=H, json={"from_run": 1, "term": "2026FA", "by": "test"}).status_code == 422
+    assert client.post("/rollover", headers=H, json={"from_run": 1, "term": "fall", "by": "test"}).status_code == 422
+    with psycopg.connect(model.database_url()) as conn, conn.cursor() as cur:
+        assert cur.execute("select count(*) from course_scheduling.schedule_runs").fetchone()[0] == before

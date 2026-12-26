@@ -10,7 +10,7 @@ export const COLUMNS = [
   "Changed", "What changed", "Problems",
 ] as const;
 
-const DELIVERY: Record<string, string> = { IN_PERSON: "In person", ONLINE_LIVE: "Online, live", ONLINE_ASYNC: "Online, own time", ARRANGED: "Arranged" };
+const DELIVERY: Record<string, string> = { IN_PERSON: "In person", ONLINE_LIVE: "Online, live", ONLINE_ASYNC: "Online, own time", ARRANGED: "Flexible schedule" };
 
 /** One cell. Quoted when needed; a leading = + - @ is neutralised so Excel never runs a cell as a formula. */
 export function cell(v: string | number | null | undefined): string {
@@ -140,6 +140,10 @@ export function runLabels(runs: { id: number; term: string; kind: string }[]): M
   const seen = new Map<string, number>(), files = new Map<string, number>();
   for (const r of [...runs].sort((a, b) => a.id - b.id)) {
     const term = termName(r.term);
+    if (r.kind === "rollover") {   // the new term's starting point, carried over from an earlier term (Plan next term)
+      out.set(r.id, { label: `Rollover (${term})`, number: null });
+      continue;
+    }
     if (r.kind === "actual-timetable") {   // each import of the university's file is another original; the first keeps the plain name
       const k = (files.get(r.term) ?? 0) + 1;
       files.set(r.term, k);

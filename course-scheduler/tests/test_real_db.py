@@ -32,7 +32,7 @@ def test_every_row_of_the_file_is_a_section_and_in_the_timetable(db):
     n = one(cur, f"select count(*) from {CS}source_sections where term_id = %s", term)
     assert n > 0
     assert one(cur, f"select count(*) from {CS}sections where term_id = %s", term) == n
-    assert one(cur, f"select count(*) from {CS}source_sections f join {CS}sections s using (section_id)") == n
+    assert one(cur, f"select count(*) from {CS}source_sections f join {CS}sections s using (section_id) where f.term_id = %s", term) == n
     assert one(cur, f"select count(*) from {CS}schedule_assignments where run_id = %s", run_id) == n
 
 
