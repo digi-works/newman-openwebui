@@ -24,12 +24,12 @@ export function HistoryTabs({ agents, scheduling, tab }: {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">History</h1>
           <p className="text-muted-foreground">
-            {current === "scheduling" ? "Who did what in course scheduling: imports, drafts, edits and approvals." : "Your past conversations with agents."}
+            {current === "scheduling" ? "Who did what in the Scheduler: imports, drafts, edits and approvals." : "Your past conversations with agents."}
           </p>
         </div>
         {scheduling && (
           <SegmentedTabs label="History of" value={current} onChange={pick}
-            items={[{ value: "conversations", label: "Conversations" }, { value: "scheduling", label: "Course scheduling", count: scheduling.items.length || undefined }]} />
+            items={[{ value: "conversations", label: "Conversations" }, { value: "scheduling", label: "Scheduler", count: scheduling.items.length || undefined }]} />
         )}
       </div>
       {current === "scheduling" && scheduling ? <SchedulingHistory items={scheduling.items} state={scheduling.state} /> : <HistoryList agents={agents} embedded />}

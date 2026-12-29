@@ -13,7 +13,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
   const user = await getSessionUser();
   if (!user || user.mustChangePassword) return Response.json({ error: "Please sign in again." }, { status: 401 });
   if (!can(user, P.schedulingView) || !can(user, P.schedulingManage)) return Response.json({ error: "You can't change timetables." }, { status: 403 });
-  if (!schedulingEnabled()) return Response.json({ error: "Course scheduling isn't connected." }, { status: 503 });
+  if (!schedulingEnabled()) return Response.json({ error: "The Scheduler isn't connected." }, { status: 503 });
   const id = Number((await ctx.params).id);
   const section = new URL(req.url).searchParams.get("section") ?? "";
   if (!Number.isInteger(id) || id < 1 || !SECTION.test(section)) return Response.json({ error: "No such class." }, { status: 404 });

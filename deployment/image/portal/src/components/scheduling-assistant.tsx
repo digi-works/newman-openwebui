@@ -5,7 +5,6 @@ import Link from "next/link";
 import { Check, Circle, FileSpreadsheet, Send, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { SemesterCrumb } from "@/components/scheduling-ui";
 
 const STEPS = ["Previous term data", "New term changes", "Build the draft", "Resolve clashes", "Answer pending questions", "Mark final and export"];
 
@@ -35,7 +34,7 @@ const SCRIPT: { step: number; msgs: Msg[] }[] = [
   { step: 5, msgs: [{ body: <>Draft 3 is marked <b>final</b>. The J1 export is ready to download, and the timetable shows Draft 3.</>, actions: [{ label: "Open timetable", href: "/scheduling/timetable" }, { label: "Open overview", href: "/scheduling/overview" }] }] },
 ];
 
-export function SchedulingAssistant({ term }: { term?: string | null }) {
+export function SchedulingAssistant() {
   const [turn, setTurn] = useState(0);
   const shown = SCRIPT.slice(0, turn + 1);
   const step = SCRIPT[turn]!.step;
@@ -43,9 +42,8 @@ export function SchedulingAssistant({ term }: { term?: string | null }) {
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
       <div>
-        <SemesterCrumb term={term} />
-        <h1 className="mt-1 flex items-center gap-2 text-3xl font-semibold tracking-tight"><Sparkles className="size-5 text-primary" /> Course Scheduler</h1>
-        <p className="text-sm text-muted-foreground">The worker guides the scheduler through a new term step by step, like room booking in Calendar Hero. Preview: the conversation is scripted.</p>
+        <h1 className="flex items-center gap-2 text-3xl font-semibold tracking-tight"><Sparkles className="size-5 text-primary" /> Scheduler</h1>
+        <p className="text-sm text-muted-foreground">Plan a new term step by step: the Scheduler asks what you need and builds the timetable with you. This is a preview, so the answers are examples.</p>
       </div>
       <div className="grid gap-4 md:grid-cols-[15rem_1fr]">
         <aside className="h-fit rounded-2xl border bg-card p-4">
@@ -74,7 +72,7 @@ export function SchedulingAssistant({ term }: { term?: string | null }) {
             )))}
           </div>
           <div className="mt-4 flex items-center gap-2 rounded-xl border px-3 py-2 text-sm text-muted-foreground">
-            <span className="flex-1">Ask the Course Scheduler…</span>
+            <span className="flex-1">Ask the Scheduler…</span>
             <Button size="sm" variant="ghost" onClick={() => setTurn(0)}>Start over</Button>
             <Send className="size-4" />
           </div>

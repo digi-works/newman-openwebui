@@ -9,28 +9,27 @@ import { ExportMenu } from "@/components/scheduling-export-menu";
 import { LatestTag, RunPicker } from "@/components/scheduling-run-picker";
 import { latestDrafts } from "@/lib/scheduling-runs";
 import { SegmentedTabs } from "@/components/segmented-tabs";
-import type { Run } from "@/lib/course-scheduling";
+import type { Run, Semester } from "@/lib/course-scheduling";
 import { ruleTitle, sectionName } from "@/lib/scheduling-issues";
 import { type Block, DAY_NAME, DAYS, type Meeting, type View, dayNames, hasClash, hours, layout, options, pick, time12 } from "@/lib/timetable";
 import { cn } from "@/lib/utils";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { SemesterCrumb } from "@/components/scheduling-ui";
+import { SemesterPicker } from "@/components/scheduling-semester-picker";
 
 type Groups = Record<string, { label: string; courses: string[] }>;
 type Props =
   | { state: "off" | "empty" | "error" }
-  | { state: "ok"; runs: Run[]; run: Run; rows: Meeting[]; groups: Groups; view: View; choice: string | null; canMove?: boolean };
+  | { state: "ok"; runs: Run[]; run: Run; semesters: Semester[]; rows: Meeting[]; groups: Groups; view: View; choice: string | null; canMove?: boolean };
 
 const VIEWS: { value: View; label: string }[] = [
   { value: "instructor", label: "Instructor" }, { value: "room", label: "Room" }, { value: "subject", label: "Subject" }, { value: "group", label: "Student group" },
 ];
 const PX = 1.05;   // pixels per minute
 
-function Title({ latest, term }: { latest?: boolean; term?: string }) {
+function Title({ latest }: { latest?: boolean }) {
   return (
     <div>
-      <SemesterCrumb term={term} />
-      <h1 className="mt-1 flex items-center gap-2.5 text-3xl font-semibold tracking-tight">Timetable{latest && <LatestTag label="Latest draft" />}</h1>
+      <h1 className="flex items-center gap-2.5 text-3xl font-semibold tracking-tight">Timetable{latest && <LatestTag label="Latest draft" />}</h1>
       <p className="text-sm text-muted-foreground">The week for one room, instructor, subject or student group. Hover a class to see its room; click it for details.</p>
     </div>
   );
@@ -51,8 +50,8 @@ function whyHere(m: Meeting): string | null {
 function Status({ m }: { m: Meeting }) {
   const hard = m.problems.filter((p) => p.basis === "real");
   if (m.needsTime && !m.days) return <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-950/50 dark:text-amber-300">Not placed</span>;
-  if (hard.length) return <span className="rounded-full bg-red-100 px-2 py-0.5 text-xs font-medium text-red-800 dark:bg-red-950/50 dark:text-red-300">{hard.length === 1 ? "1 issue" : `${hard.length} issues`}</span>;
-  return <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300">No issues</span>;
+  if (hard.length) return <span className="rounded-full bg-red-100 px-2 py-0.5 text-xs font-medium text-red-800 dark:bg-red-950/50 dark:text-red-300">{hard.length === 1 ? "1 problem" : `${hard.length} problems`}</span>;
+  return <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300">No problems</span>;
 }
 
 function Details({ m, runId, onClose, onMove }: { m: Meeting | null; runId: number; onClose: () => void; onMove?: () => void }) {
@@ -93,7 +92,7 @@ function Details({ m, runId, onClose, onMove }: { m: Meeting | null; runId: numb
         <div className="rounded-lg border border-red-600/20 bg-red-50 px-3 py-2 dark:bg-red-950/30">
           <p className="mb-1 flex items-center gap-1.5 font-medium text-red-800 dark:text-red-300"><AlertTriangle className="size-3.5" /> Problems</p>
           <ul className="list-disc pl-5">{hard.map((p, i) => <li key={i}>{ruleTitle(p.rule)}</li>)}</ul>
-          <Link href={`/scheduling/issues?run=${runId}`} className="mt-1 inline-block text-xs underline">See the fixes in Issues</Link>
+          <Link href={`/scheduling/issues?run=${runId}`} className="mt-1 inline-block text-xs underline">See the fixes in Schedule Checks</Link>
         </div>
       )}
     </aside>
@@ -121,7 +120,7 @@ function NotPlaced({ here, total, runId, onPick }: { here: Meeting[]; total: num
           {here.length > 5 && <li className="text-xs text-muted-foreground">and {here.length - 5} more here</li>}
         </ul>
       )}
-      {total > 0 && <Link href={`/scheduling/issues?run=${runId}`} className="mt-3 inline-block text-xs underline">See all {total} in Issues</Link>}
+      {total > 0 && <Link href={`/scheduling/issues?run=${runId}`} className="mt-3 inline-block text-xs underline">See all {total} in Schedule Checks</Link>}
     </aside>
   );
 }
@@ -181,7 +180,7 @@ export function SchedulingTimetableView(props: Props) {
   const choicesFor = useCallback((v: View) => options(rows.filter((r) => r.days), v, groups), [rows, groups]);
 
   if (props.state !== "ok") {
-    const text = { off: "Course scheduling isn't connected.", error: "Couldn't reach the course scheduling data. Try again in a moment.", empty: "No timetable yet." }[props.state];
+    const text = { off: "The Scheduler isn't connected.", error: "Couldn't reach the Scheduler. Try again in a moment.", empty: "No timetable yet." }[props.state];
     return <div className="mx-auto flex w-full max-w-6xl flex-col gap-6"><Title /><p className="rounded-2xl border bg-card px-6 py-10 text-center text-sm text-muted-foreground">{text}</p></div>;
   }
   const { runs, run } = props;
@@ -199,7 +198,8 @@ export function SchedulingTimetableView(props: Props) {
   return (
     <div className="mx-auto flex w-full max-w-7xl flex-col gap-5">
       <div className="flex flex-wrap items-end gap-4">
-        <div className="flex-1"><Title latest={latestDrafts(runs).has(run.id)} term={run.term} /></div>
+        <div className="flex-1"><Title latest={latestDrafts(runs).has(run.id)} /></div>
+        <SemesterPicker semesters={props.semesters} current={run.term} href={(id) => `/scheduling/timetable?term=${id}&view=${view}`} />
         <RunPicker runs={runs} run={run} href={(id) => `/scheduling/timetable?run=${id}&view=${view}${key ? `&key=${encodeURIComponent(key)}` : ""}`} />
         <ExportMenu runId={run.id} view={view} choice={key} choiceLabel={opts.find((o) => o.value === key)?.label ?? null} choices={choicesFor} />
       </div>
@@ -257,7 +257,7 @@ export function SchedulingTimetableView(props: Props) {
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Legend />
-        <p className="text-xs text-muted-foreground">{props.canMove ? "To change a class, click it and choose Move this class, or use the fixes in " : "To change a class, use its fixes in "}<Link href={`/scheduling/issues?run=${run.id}`} className="underline">Issues</Link>.</p>
+        <p className="text-xs text-muted-foreground">{props.canMove ? "To change a class, click it and choose Move this class, or use the fixes in " : "To change a class, use its fixes in "}<Link href={`/scheduling/issues?run=${run.id}`} className="underline">Schedule Checks</Link>.</p>
       </div>
       {props.canMove && <MoveClassDialog key={moving?.id ?? "none"} runId={run.id} sectionId={moving?.id ?? null} title={moving?.title ?? ""} onClose={() => setMoving(null)} />}
     </div>

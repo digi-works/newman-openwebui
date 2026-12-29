@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { CalendarPlus, Check, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { SemesterPicker } from "@/components/scheduling-semester-picker";
 import type { Run, Semester } from "@/lib/course-scheduling";
@@ -83,7 +84,11 @@ export function PlanNextTermButton({ semesters, runs, term }: { semesters: Semes
   const chosen = runs.find((r) => r.id === from);
   return (
     <Dialog open={open} onOpenChange={(o) => { if (working) return; setOpen(o); if (o) reset(); }}>
-      <DialogTrigger render={<Button variant="outline" className="h-9" />}><CalendarPlus /> Plan next term</DialogTrigger>
+      {/* compact, with what it does on hover (NU-88) */}
+      <Tooltip>
+        <TooltipTrigger delay={200} render={<DialogTrigger render={<Button variant="outline" className="h-9" />} />}><CalendarPlus /> Plan next term</TooltipTrigger>
+        <TooltipContent side="bottom" className="max-w-64 px-2.5 py-1.5 text-xs">Start a later term from one of this term&apos;s timetables. The Scheduler makes the first draft; nothing in this term changes.</TooltipContent>
+      </Tooltip>
       <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>Plan next term</DialogTitle>
@@ -96,12 +101,12 @@ export function PlanNextTermButton({ semesters, runs, term }: { semesters: Semes
               <Check className="mt-0.5 size-4 shrink-0" />
               <span>
                 {done.term_name} is ready: {done.sections} classes rolled over.
-                {done.draft_run && done.summary ? ` The first draft has ${done.summary.real_clashes} real clash${done.summary.real_clashes === 1 ? "" : "es"} and ${done.summary.gaps} gaps to fill.` : " The scheduler couldn't make a draft; fix the issues in the rollover itself."}
+                {done.draft_run && done.summary ? ` The first draft has ${done.summary.real_clashes} real clash${done.summary.real_clashes === 1 ? "" : "es"} and ${done.summary.gaps} gaps to fill.` : " The scheduler couldn't make a draft; fix the problems in the rollover itself in Schedule Checks."}
               </span>
             </p>
             <DialogFooter>
               <Button variant="outline" onClick={() => { setOpen(false); router.push(`/scheduling/overview?term=${done.term}`); }}>Open the Dashboard</Button>
-              <Button onClick={() => { setOpen(false); router.push(`/scheduling/issues?run=${done.draft_run ?? done.start_run}`); }}>See its issues</Button>
+              <Button onClick={() => { setOpen(false); router.push(`/scheduling/issues?run=${done.draft_run ?? done.start_run}`); }}>Open Schedule Checks</Button>
             </DialogFooter>
           </div>
         ) : open_.length === 0 ? (

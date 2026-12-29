@@ -108,7 +108,7 @@ export async function toDocx(d: ExportDoc): Promise<Buffer> {
     creator: "Ask Digi", title: d.title, description: subtitle(d),
     sections: [{
       properties: { page: { size: { orientation: PageOrientation.LANDSCAPE }, margin: { top: 720, bottom: 720, left: 720, right: 720 } } },
-      headers: { default: new Header({ children: [new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun({ text: "Ask Digi · Course scheduling", size: 16, color: "5B6475" })] })] }) },
+      headers: { default: new Header({ children: [new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun({ text: "Ask Digi · Scheduler", size: 16, color: "5B6475" })] })] }) },
       footers: { default: new Footer({ children: [new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ children: ["Page ", PageNumber.CURRENT, " of ", PageNumber.TOTAL_PAGES], size: 16, color: "5B6475" })] })] }) },
       children: [
         ...(logo() ? [new Paragraph({ spacing: { after: 120 }, children: [new ImageRun({ type: "png", data: logo()!, transformation: { width: Math.round(48 * LOGO_RATIO), height: 48 }, altText: { name: "Newman University", description: "Newman University logo", title: "Newman University" } })] })] : []),
@@ -223,7 +223,7 @@ export function toPdf(d: ExportDoc): Promise<Buffer> {
       doc.switchToPage(range.start + i);
       doc.page.margins.bottom = 0;   // the footer sits in the margin; without this pdfkit would start a new page for it
       doc.font("Helvetica").fontSize(7).fillColor(MUTED)
-        .text(`Ask Digi · Course scheduling  ·  Page ${i + 1} of ${range.count}`, M, 612 - M + 12, { width: W, align: "right", lineBreak: false });
+        .text(`Ask Digi · Scheduler  ·  Page ${i + 1} of ${range.count}`, M, 612 - M + 12, { width: W, align: "right", lineBreak: false });
     }
     doc.end();
   });

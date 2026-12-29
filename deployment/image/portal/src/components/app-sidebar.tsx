@@ -70,8 +70,8 @@ export function AppSidebar({ brand, user }: { brand: Brand; user: SessionUser })
             )}
             {has(P.schedulingView) && (
               <SidebarMenuItem>
-                <SidebarMenuButton tooltip="Scheduling" isActive={inScheduling} render={<Link href="/scheduling" />}>
-                  <CalendarClock /> <span>Scheduling</span>
+                <SidebarMenuButton tooltip="Scheduler" isActive={inScheduling} render={<Link href="/scheduling" />}>
+                  <CalendarClock /> <span>Scheduler</span>
                 </SidebarMenuButton>
                 {inScheduling && (
                   <SidebarMenuSub>
@@ -82,7 +82,7 @@ export function AppSidebar({ brand, user }: { brand: Brand; user: SessionUser })
                     </SidebarMenuSubItem>
                     <SidebarMenuSubItem>
                       <SidebarMenuSubButton isActive={pathname.startsWith("/scheduling/assistant")} render={<Link href="/scheduling/assistant" />}>
-                        <Sparkles /> <span>Course Scheduler</span>
+                        <Sparkles /> <span>Scheduler chat</span>
                       </SidebarMenuSubButton>
                     </SidebarMenuSubItem>
                     <SidebarMenuSubItem>
@@ -92,7 +92,7 @@ export function AppSidebar({ brand, user }: { brand: Brand; user: SessionUser })
                     </SidebarMenuSubItem>
                     <SidebarMenuSubItem>
                       <SidebarMenuSubButton isActive={pathname.startsWith("/scheduling/issues")} render={<Link href="/scheduling/issues" />}>
-                        <TriangleAlert /> <span>Issues</span>
+                        <TriangleAlert /> <span>Schedule Checks</span>
                       </SidebarMenuSubButton>
                     </SidebarMenuSubItem>
                     <SidebarMenuSubItem>

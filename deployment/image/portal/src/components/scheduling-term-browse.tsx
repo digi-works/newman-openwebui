@@ -149,7 +149,7 @@ function Classes({ rows, runId, focus }: { rows: TermClass[]; runId: number; foc
           </div>
         </div>
       </Bar>
-      <Table head={["Section", "When", "Room", "Instructor", "Enrolled", "Seat limit", "Room type", "How"]} total={list.length} paging={paging}>
+      <Table head={["Section", "When", "Room", "Instructor", "Enrolled", "Seat limit", "Room type", "Modality"]} total={list.length} paging={paging}>
         {list.slice(page * size, (page + 1) * size).map((x) => {
           const g = gaps(x);
           return (

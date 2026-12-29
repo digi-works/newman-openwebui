@@ -22,7 +22,7 @@ describe("plan next term: defaults", () => {
     assert.equal(defaultSource(runs, "2025FA"), null);
   });
   test("a rollover is named as the new term's starting point", () => {
-    assert.equal(runLabels([{ id: 30, term: "2027FA", kind: "rollover" }]).get(30)!.label, "Rollover (Fall 2027)");
+    assert.equal(runLabels([{ id: 30, term: "2027FA", kind: "rollover" }]).get(30)!.label, "Original Rollover (Fall 2027)");
     assert.equal(shiftText(364), "52 weeks later, same weekdays");
   });
 });

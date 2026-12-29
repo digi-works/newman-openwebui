@@ -14,7 +14,7 @@ export async function POST(req: Request) {
   const user = await getSessionUser();
   if (!user || user.mustChangePassword) return Response.json({ error: "Please sign in again." }, { status: 401 });
   if (!can(user, P.schedulingView) || !can(user, P.schedulingManage)) return Response.json({ error: "You can't plan terms." }, { status: 403 });
-  if (!schedulingEnabled()) return Response.json({ error: "Course scheduling isn't connected." }, { status: 503 });
+  if (!schedulingEnabled()) return Response.json({ error: "The Scheduler isn't connected." }, { status: 503 });
 
   const b = (await req.json().catch(() => ({}))) as { fromRun?: unknown; term?: unknown; mode?: unknown; plan?: Record<string, unknown> };
   const fromRun = Number(b.fromRun);

@@ -12,13 +12,12 @@ import { Button } from "@/components/ui/button";
 import { Donut, HealthTrend, MiniRing, Ring, VIZ } from "@/components/scheduling-charts";
 import { ImportTermButton } from "@/components/scheduling-import";
 import { PlanNextTermButton } from "@/components/scheduling-rollover";
-import { IconBadge, Panel, SemesterCrumb, SHADOW, TONE } from "@/components/scheduling-ui";
+import { IconBadge, Panel, SHADOW, TONE } from "@/components/scheduling-ui";
 import type { Run, Semester, TermSummary } from "@/lib/course-scheduling";
 import { SemesterPicker } from "@/components/scheduling-semester-picker";
 import { health } from "@/lib/scheduling-health";
 import { LatestTag } from "@/components/scheduling-run-picker";
 import { latestDrafts, madeWhen } from "@/lib/scheduling-runs";
-import { termName } from "@/lib/timetable-export";
 import { cn } from "@/lib/utils";
 
 type Props = (
@@ -41,6 +40,8 @@ function useFinal(term: string): [number | null, (id: number | null) => void] {
   );
   const set = (id: number | null) => {
     if (id === null) window.localStorage.removeItem(finalKey(term)); else window.localStorage.setItem(finalKey(term), String(id));
+    // the Timetable page opens on the approved draft, so the server needs to know it too (NU-118)
+    document.cookie = `${finalKey(term)}=${id ?? ""}; path=/; max-age=${id === null ? 0 : 31536000}; samesite=lax`;
     listeners.forEach((l) => l());
   };
   return [v ? Number(v) : null, set];
@@ -60,7 +61,7 @@ const GRADE = { Healthy: TONE.green, "Needs work": TONE.amber, Poor: TONE.red } 
 const GRADE_COLOR = { Healthy: "#16a34a", "Needs work": "#d97706", Poor: "#dc2626" } as const;
 
 /** Where a term starts: Newman's own file ("Original") or a timetable carried over from an earlier term ("Rollover"). */
-const startWord = (r: Run) => (r.label.startsWith("Rollover") ? "Rollover" : "Original");
+const startWord = (r: Run) => (r.label.startsWith("Original Rollover") ? "Rollover" : "Original");
 
 /** "Fixed draft 3 (Fall 2026)" -> "Fixed draft 3": the term is already in the page header. */
 const shortName = (label: string) => label.replace(/\s*\([^)]*\)\s*$/, "");
@@ -82,23 +83,30 @@ export function SchedulingOverview(props: Props) {
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
         <header className="flex flex-wrap items-end gap-4">
           <div className="mr-auto">
-            {props.state === "no-file" && <SemesterCrumb term={props.term} />}
-            <h1 className="mt-1 text-3xl font-semibold tracking-tight">Dashboard</h1>
+            <h1 className="text-3xl font-semibold tracking-tight">Dashboard</h1>
           </div>
-          {props.state === "no-file" && <SemesterPicker semesters={props.semesters} current={props.term} href={termHref} />}
+          {props.state === "no-file" && <TermActions semesters={props.semesters} term={props.term} runs={props.allRuns} canManage={props.canManage} />}
         </header>
+        {props.state === "no-file" ? (
+          <p className="flex items-center gap-2 rounded-xl border bg-card px-4 py-3 text-sm text-muted-foreground">
+            <Layers className="size-4 shrink-0" />
+            <span><span className="font-medium text-foreground">{props.semesters.find((x) => x.id === props.term)?.name ?? props.term} has no term file yet.</span>
+              {props.canManage ? " Import its file, or use Plan next term to start it from an earlier timetable." : " An Admin can import its file or plan it from an earlier term."}</span>
+          </p>
+        ) : (
         <div className="flex flex-col items-center gap-3 rounded-2xl border border-dashed bg-card px-6 py-16 text-center">
           <span className="grid size-12 place-items-center rounded-2xl bg-muted"><Layers className="size-5 text-muted-foreground" /></span>
-          <p className="font-medium">{props.state === "off" ? "Course scheduling is not connected." : props.state === "empty" ? "No term is loaded yet."
-            : props.state === "no-file" ? `${props.semesters.find((x) => x.id === props.term)?.name ?? props.term} has no term file yet.` : "The scheduling database could not be reached."}</p>
-          {(props.state === "empty" || props.state === "no-file") && <p className="max-w-sm text-sm text-muted-foreground">Plan it from an earlier term&apos;s timetable, or import the term&apos;s section list. You&apos;ll see what it contains before anything is saved.</p>}
-          {(props.state === "empty" || props.state === "no-file") && props.canManage && (
+          <p className="font-medium">{props.state === "off" ? "The Scheduler is not connected." : props.state === "empty" ? "No term is loaded yet."
+            : "The Scheduler could not be reached. Try again in a moment."}</p>
+          {props.state === "empty" && <p className="max-w-sm text-sm text-muted-foreground">Plan it from an earlier term&apos;s timetable, or import the term&apos;s section list. You&apos;ll see what it contains before anything is saved.</p>}
+          {props.state === "empty" && props.canManage && (
             <div className="flex flex-wrap justify-center gap-2">
-              {props.allRuns.length > 0 && <PlanNextTermButton semesters={props.semesters} runs={props.allRuns} term={props.state === "no-file" ? props.term : undefined} />}
-              <ImportTermButton semesters={props.semesters} term={props.state === "no-file" ? props.term : undefined} />
+              <ImportTermButton semesters={props.semesters} />
+              {props.allRuns.length > 0 && <PlanNextTermButton semesters={props.semesters} runs={props.allRuns} />}
             </div>
           )}
         </div>
+        )}
       </div>
     );
   }
@@ -106,6 +114,17 @@ export function SchedulingOverview(props: Props) {
 }
 
 /** A summary tile that opens the page behind it. */
+/** The Dashboard's header actions: the term and its Import side by side (both act on the selected term), then Plan next term (NU-87). */
+function TermActions({ semesters, term, runs, canManage }: { semesters: Semester[]; term: string; runs: Run[]; canManage: boolean }) {
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <SemesterPicker semesters={semesters} current={term} href={termHref} />
+      {canManage && <ImportTermButton label="Import term file" semesters={semesters} term={term} />}
+      {canManage && runs.length > 0 && <><span aria-hidden className="mx-1 hidden h-6 w-px bg-border sm:block" /><PlanNextTermButton semesters={semesters} runs={runs} term={term} /></>}
+    </div>
+  );
+}
+
 function Tile({ href, icon: Icon, label, value, sub, tone, badge }: { href: string; icon: LucideIcon; label: string; value: React.ReactNode; sub: React.ReactNode; tone?: string; badge?: React.ReactNode }) {
   return (
     <Link href={href} className={cn("group flex flex-col rounded-2xl border bg-card p-4 transition hover:-translate-y-0.5 hover:border-[var(--s1)]/40", SHADOW)}>
@@ -159,24 +178,16 @@ function Dashboard({ runs, allRuns, t, semesters, canManage }: { runs: Run[]; al
     <div className={cn("mx-auto flex w-full max-w-6xl flex-col gap-5", VIZ)}>
       <header className="flex flex-wrap items-end gap-4">
         <div className="mr-auto">
-          <div className="flex items-center gap-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">
-            Course scheduling <ChevronRight className="size-3" />
-            <span className="text-foreground">{termName(t.term)}</span>
-          </div>
-          <h1 className="mt-1 text-3xl font-semibold tracking-tight">Dashboard</h1>
+          <h1 className="text-3xl font-semibold tracking-tight">Dashboard</h1>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <SemesterPicker semesters={semesters} current={t.term} href={termHref} />
-          {canManage && <PlanNextTermButton semesters={semesters} runs={allRuns} term={t.term} />}
-          {canManage && <ImportTermButton label="Import term file" semesters={semesters} term={t.term} />}
-        </div>
+        <TermActions semesters={semesters} term={t.term} runs={allRuns} canManage={canManage} />
       </header>
 
       {/* each tile opens its page */}
       <div className="grid gap-3 sm:grid-cols-3">
         <Tile href={`/scheduling/term?term=${t.term}`} icon={Database} label="Term data" value={`${sec.offered} classes`}
           sub={t.missing.instructor ? `${t.missing.instructor} unassigned · need an instructor` : "Every class has an instructor"} />
-        <Tile href={`/scheduling/issues?run=${lead.id}`} icon={Wrench} label="Issues" value={lead.clashes ? `${lead.clashes} clashes` : "No clashes"}
+        <Tile href={`/scheduling/issues?run=${lead.id}`} icon={Wrench} label="Schedule Checks" value={lead.clashes ? `${lead.clashes} clashes` : "No clashes"}
           tone={lead.clashes ? "text-red-700 dark:text-red-400" : undefined} sub={original && lead.id !== original.id ? `Down from ${original.clashes} in the ${startWord(original).toLowerCase()}` : `In the ${startWord(original ?? lead).toLowerCase()} timetable`} />
         <Tile href={`/scheduling/timetable?run=${lead.id}`} icon={CalendarDays} label="Timetable" value={shortName(lead.label)} badge={newest.has(lead.id) && <LatestTag />}
           sub={finalRun ? "Marked final" : "The best draft so far"} />
@@ -206,7 +217,7 @@ function Dashboard({ runs, allRuns, t, semesters, canManage }: { runs: Run[]; al
         <Panel icon={PieChart} title="How classes are taught" sub={`${t.sections.offered} classes this term`} className="md:col-span-2 xl:col-span-1"
           action={<Link href={`/scheduling/term?term=${t.term}#browse`} className="text-xs text-muted-foreground hover:text-foreground hover:underline">See all</Link>}
          >
-          <div className="flex flex-1 items-center">
+          <div className="flex min-w-0 flex-1 items-center">
             <Donut total={t.sections.offered} label="classes" parts={[
               { label: "In person", n: t.sections.inPerson },
               { label: "Online", n: t.sections.online + t.sections.onlineLive },
@@ -230,7 +241,7 @@ function Dashboard({ runs, allRuns, t, semesters, canManage }: { runs: Run[]; al
       </section>
 
       <div className="grid gap-4 lg:grid-cols-[1fr_20rem]">
-        <Panel icon={Layers} title="Timetables" sub="Open one to see its week, or its issues">
+        <Panel icon={Layers} title="Timetables" sub="Open one to see its week, or its schedule checks">
           <ul className="-mx-2">
             {[...runs].sort((a, b) => b.id - a.id).map((r) => {
               const s = status(r, final), h = scores.get(r.id)!;
@@ -244,7 +255,7 @@ function Dashboard({ runs, allRuns, t, semesters, canManage }: { runs: Run[]; al
                   <span className="flex w-14 justify-end">{newest.has(r.id) && <LatestTag />}</span>
                   <span className={cn("rounded-full px-2.5 py-0.5 text-xs font-medium whitespace-nowrap", s.tone)}>{r.original ? startWord(r) : s.text}</span>
                   <span className="flex items-center gap-1">
-                    <Button size="xs" variant="ghost" render={<Link href={`/scheduling/issues?run=${r.id}`} />}>Issues</Button>
+                    <Button size="xs" variant="ghost" render={<Link href={`/scheduling/issues?run=${r.id}`} />}>Checks</Button>
                     {!r.original && r.clashes === 0 && (final === r.id
                       ? <Button size="xs" variant="ghost" onClick={() => setFinal(null)} title="Unmark final"><Flag className="fill-current" /></Button>
                       : <Button size="xs" variant="ghost" onClick={() => setFinal(r.id)} title="Mark as final"><Flag /></Button>)}

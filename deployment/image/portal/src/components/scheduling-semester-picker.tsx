@@ -5,7 +5,9 @@ import { CalendarRange, Check, ChevronDown, Leaf, type LucideIcon, Snowflake, Sp
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { campusDate } from "@/lib/campus-time";
 import type { Semester } from "@/lib/course-scheduling";
+import { roleLabel, termRoles } from "@/lib/scheduling-terms";
 import { cn } from "@/lib/utils";
 
 /** A season's icon, so semesters read at a glance: leaf for fall, snowflake for winter, sprout for spring, sun for summer. */
@@ -29,6 +31,7 @@ export function SemesterPicker({ semesters, current, href, onChange, className }
   const [open, setOpen] = useState(false);
   const name = (id: string) => semesters.find((s) => s.id === id)?.name ?? id;
   const ready = semesters.filter((s) => s.imported), later = semesters.filter((s) => !s.imported);
+  const roles = termRoles(semesters, campusDate());   // [Current Active Term], [Current Planning Term] (NU-89)
   const pick = (id: string) => {
     if (onChange) { setOpen(false); onChange(id); return; }
     document.cookie = `scheduling_term=${id}; path=/; max-age=31536000; samesite=lax`;   // Term data, Timetable and Issues open on it too
@@ -38,7 +41,10 @@ export function SemesterPicker({ semesters, current, href, onChange, className }
     <Link href={href ? href(s.id) : "#"} onClick={(e) => { e.preventDefault(); pick(s.id); }} aria-current={s.id === current ? "page" : undefined}
       className={cn("flex items-center gap-3 px-3 py-2 text-sm hover:bg-muted", s.id === current && "bg-muted/60")}>
       <SeasonIcon id={s.id} muted={!s.imported} />
-      <span className={cn("flex-1 font-medium", !s.imported && "text-muted-foreground")}>{s.name}</span>
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className={cn("font-medium", !s.imported && "text-muted-foreground")}>{s.name}</span>
+        {roleLabel(s.id, roles) && <span className="text-[11px] font-medium text-primary">{roleLabel(s.id, roles)}</span>}
+      </span>
       <span className="text-xs text-muted-foreground tabular-nums">{s.imported ? `${s.drafts} draft${s.drafts === 1 ? "" : "s"}` : "No file yet"}</span>
       <Check className={cn("size-4 shrink-0", s.id === current ? "text-foreground" : "invisible")} />
     </Link>

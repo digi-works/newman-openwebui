@@ -7,6 +7,11 @@ const f = (rule: string, severity: "hard" | "soft" | "note", basis: "real" | "es
   ({ rule, severity, basis, sections: ["2026FA-MUS4083-A"], detail: "", fixes: [] });
 
 describe("course scheduling issues page", () => {
+  test("the checker's own words say instructor, never faculty (NU-103)", () => {
+    assert.equal(say({ rule: "FACULTY_UNAVAILABLE", detail: "The section is at a time the faculty member cannot teach." }), "The section is at a time the instructor cannot teach.");
+    assert.equal(say({ rule: "PREFERENCE_MISSED", detail: "Outside the faculty member's preferred times." }), "Outside the instructor's preferred times.");
+    assert.equal(say({ rule: "UNKNOWN_FACULTY", detail: "Faculty X is inactive." }), "Instructor X is inactive.");
+  });
   test("each finding lands in the right place", () => {
     assert.equal(category(f("ROOM_DOUBLE_BOOKED", "hard")), "clash");
     assert.equal(category(f("MISSING_FACULTY", "hard")), "missing");

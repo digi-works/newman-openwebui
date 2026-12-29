@@ -141,7 +141,7 @@ export function runLabels(runs: { id: number; term: string; kind: string }[]): M
   for (const r of [...runs].sort((a, b) => a.id - b.id)) {
     const term = termName(r.term);
     if (r.kind === "rollover") {   // the new term's starting point, carried over from an earlier term (Plan next term)
-      out.set(r.id, { label: `Rollover (${term})`, number: null });
+      out.set(r.id, { label: `Original Rollover (${term})`, number: null });   // NU-118
       continue;
     }
     if (r.kind === "actual-timetable") {   // each import of the university's file is another original; the first keeps the plain name

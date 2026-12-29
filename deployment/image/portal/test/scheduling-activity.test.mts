@@ -21,7 +21,7 @@ describe("course scheduling history", () => {
   test("each says what happened, from what, and who", () => {
     assert.equal(a[3].title, "Imported Newman's original (Fall 2026)");
     assert.equal(a[3].detail, "From the file 2026FA_courses.xlsx");
-    assert.equal(a[3].who, "Course scheduler team");
+    assert.equal(a[3].who, "Scheduler team");
     assert.equal(a[2].title, "Generated Fixed draft 1 (Fall 2026)");
     assert.equal(a[2].detail, "Fixed by the scheduler, starting from Newman's original (Fall 2026)");
     assert.equal(a[1].title, "Made Edited draft 2 (Fall 2026) by hand");
@@ -29,8 +29,8 @@ describe("course scheduling history", () => {
     assert.equal(a[0].who, "dean@newman.edu");
   });
   test("the automatic solver and the import are named, people by their address", () => {
-    assert.equal(whoDid("scheduler.solve"), "Course scheduler (automatic)");
-    assert.equal(whoDid(null), "Course scheduler team");
+    assert.equal(whoDid("scheduler.solve"), "Scheduler (automatic)");
+    assert.equal(whoDid(null), "Scheduler team");
     assert.equal(whoDid("a@b.c"), "a@b.c");
   });
 });

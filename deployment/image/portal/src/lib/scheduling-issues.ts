@@ -33,7 +33,7 @@ export function category(f: Pick<Finding, "rule" | "severity" | "basis">): Categ
 
 export const CATEGORIES: { value: Category; label: string; blurb: string }[] = [
   { value: "clash", label: "Real clashes", blurb: "Two classes in one room, or one instructor in two places. These need fixing before a timetable is approved." },
-  { value: "missing", label: "Missing information", blurb: "Sections with no instructor, room or time yet: gaps in the data, or sections the solver couldn't place (with its reason). A person needs to fill these in." },
+  { value: "missing", label: "Missing information", blurb: "Sections with no instructor, room or time yet: gaps in the data, or sections the Scheduler couldn't place (with the reason). A person needs to fill these in." },
   { value: "review", label: "Needs review", blurb: `Classes with no students or fewer than ${LOW_ENROLMENT}. Nothing moves them automatically: a person decides whether each one runs, merges with another section or is cancelled.` },
   { value: "guessed", label: "Guessed data", blurb: "These rest on estimates (student groups from program requirements, room sizes). They can't be confirmed until Newman sends real data." },
   { value: "wish", label: "Wishes", blurb: "Preferences, not rules." },
@@ -53,6 +53,9 @@ export const RULE_TITLE: Record<string, string> = {
   LAB_LECTURE_OVERLAP: "Lab over its own lecture",
   FACULTY_UNAVAILABLE: "Instructor can't teach then",
   FACULTY_OVERLOADED: "Instructor over maximum load",
+  UNKNOWN_FACULTY: "Instructor not found",
+  FACULTY_NOT_QUALIFIED: "Instructor not qualified for the course",
+  FIXED_FACULTY_CHANGED: "Instructor set by the chair was changed",
   GROUP_OVERLAP: "Students can't take both courses",
   GROUP_NO_COMBINATION: "No clash-free week for a student group",
   REQUIRED_IN_EVENING: "Required course in the evening",
@@ -92,7 +95,8 @@ const SAYS: Record<string, string> = {
 };
 
 export function describe(f: Pick<Finding, "rule" | "detail">): string {
-  return SAYS[f.rule] ?? f.detail.replace(/\b\d{4}[A-Z]{2}-[A-Z]+\d+-\w+\b/g, sectionName).replace(/\b([A-Z]{2,5})(\d{3,4})\b/g, "$1 $2");
+  return SAYS[f.rule] ?? f.detail.replace(/\b\d{4}[A-Z]{2}-[A-Z]+\d+-\w+\b/g, sectionName).replace(/\b([A-Z]{2,5})(\d{3,4})\b/g, "$1 $2")
+    .replace(/\b([Ff])aculty members?\b|\b([Ff])aculty\b/g, (w) => (w[0] === "F" ? "I" : "i") + (w.endsWith("members") ? "nstructors" : "nstructor"));   // Newman says Instructor (NU-103)
 }
 
 /** A finding for each class at a set time with fewer than LOW_ENROLMENT students, for a person to review. Zero first. */

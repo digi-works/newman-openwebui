@@ -45,6 +45,7 @@ export type Run = {
   original: boolean;          // where the term starts: the timetable the university ran, or a rollover; not a draft
   createdAt: string;          // ISO time the timetable was saved
   createdBy: string | null;   // who made it (an email for drafts made in the portal)
+  approvedAt?: string | null; // when it was approved, if it was
   clashes: number;            // real clashes, counted exactly as the Issues page counts them
   byCategory: Record<Category, number>;        // every finding, by where the Issues page puts it
   clashKinds: { rule: string; title: string; n: number }[];   // the real clashes by kind, most first
@@ -81,7 +82,7 @@ const sizes = (t?: Touched): Affected => ({ clash: t?.clash.size ?? 0, missing: 
 export async function listRuns(): Promise<Run[]> {
   const [{ rows }, counts, secs] = await Promise.all([
     pool().query(
-      `select r.run_id, r.term_id, r.solver_version, r.created_at, r.created_by, count(v.violation_id)::int as n
+      `select r.run_id, r.term_id, r.solver_version, r.created_at, r.created_by, r.approved_at, count(v.violation_id)::int as n
          from course_scheduling.schedule_runs r left join course_scheduling.rule_violations v using (run_id)
         group by r.run_id order by r.run_id desc`),
     // one row per kind of finding, so real clashes are counted by the same rule the Issues page uses (category)
@@ -114,6 +115,7 @@ export async function listRuns(): Promise<Run[]> {
   return rows.map((r) => ({
     id: Number(r.run_id), term: r.term_id, findings: r.n, checked: r.n > 0, label: names.get(Number(r.run_id))!.label,
     original: STARTS.includes(r.solver_version), createdAt: new Date(r.created_at).toISOString(), createdBy: r.created_by ?? null,
+    approvedAt: r.approved_at ? new Date(r.approved_at).toISOString() : null,
     clashes: clashes.get(Number(r.run_id)) ?? 0,
     byCategory: cats.get(Number(r.run_id)) ?? { clash: 0, missing: 0, review: 0, guessed: 0, wish: 0, practice: 0 },
     affected: sizes(touched.get(Number(r.run_id))),
@@ -344,7 +346,7 @@ export async function termSummary(wanted?: string): Promise<TermSummary | null> 
   const names = runLabels(all.map((r) => ({ id: Number(r.run_id), term: r.term_id, kind: r.solver_version })));
   const imports = origs.filter((r) => r.term_id === term).map((r) => ({
     runId: Number(r.run_id), label: names.get(Number(r.run_id))!.label, at: new Date(r.created_at).toISOString(),
-    by: r.created_by === "real/load_real.py" ? "course scheduler team" : r.created_by ?? null, file: r.file ?? (r.rolled ? `Rolled over from ${termName(r.rolled)}` : null),
+    by: r.created_by === "real/load_real.py" ? "Scheduler team" : r.created_by ?? null, file: r.file ?? (r.rolled ? `Rolled over from ${termName(r.rolled)}` : null),
   }));
   const run = imports[0].runId;
   const active = await offered("s");
@@ -465,7 +467,7 @@ export async function termData(term: string, runId: number): Promise<{ classes: 
 }
 
 /** One semester for the Dashboard's picker: its name, dates, and whether its term file has been imported. */
-export type Semester = { id: string; name: string; start: string | null; imported: boolean; drafts: number };
+export type Semester = { id: string; name: string; start: string | null; end?: string | null; imported: boolean; drafts: number };
 
 /**
  * Every semester to choose from, newest first: Newman's academic calendar (course_planning, read only) plus any term with a timetable.
@@ -477,14 +479,15 @@ export async function semesters(): Promise<Semester[]> {
             count(*) filter (where not solver_version = any($1))::int as drafts
        from course_scheduling.schedule_runs group by term_id`, [STARTS])).rows;
   const byTerm = new Map(runs.map((r) => [r.term_id as string, { imported: r.originals > 0, drafts: Number(r.drafts) }]));
-  let cal: { term_id: string; term_name: string; start_date: Date | null }[] = [];
+  let cal: { term_id: string; term_name: string; start_date: Date | null; end_date: Date | null }[] = [];
   try {
-    cal = (await pool().query(`select term_id, term_name, start_date from course_planning.academic_terms`)).rows;
+    cal = (await pool().query(`select term_id, term_name, start_date, end_date from course_planning.academic_terms`)).rows;
   } catch (e) {
     console.error("scheduling semesters: calendar not readable", (e as Error).message);
   }
   const out = new Map<string, Semester>();
-  for (const c of cal) out.set(c.term_id, { id: c.term_id, name: c.term_name, start: c.start_date ? new Date(c.start_date).toISOString().slice(0, 10) : null, imported: false, drafts: 0 });
+  const ymd = (d: Date | null) => (d ? new Date(d).toISOString().slice(0, 10) : null);
+  for (const c of cal) out.set(c.term_id, { id: c.term_id, name: c.term_name, start: ymd(c.start_date), end: ymd(c.end_date), imported: false, drafts: 0 });
   for (const [id, r] of byTerm) out.set(id, { ...(out.get(id) ?? { id, name: id, start: null }), imported: r.imported, drafts: r.drafts });
   return [...out.values()].sort((a, b) => (b.start ?? b.id).localeCompare(a.start ?? a.id));
 }

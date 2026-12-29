@@ -8,10 +8,10 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { RunPicker } from "@/components/scheduling-run-picker";
-import type { Run, SectionInfo } from "@/lib/course-scheduling";
+import { SemesterPicker } from "@/components/scheduling-semester-picker";
+import type { Run, SectionInfo, Semester } from "@/lib/course-scheduling";
 import { combine, priorityClass, problemText, triedText } from "@/lib/scheduling-fix";
 import { type Category, type Finding, type Fix, category, describe, fixesFor, group, sectionName, slotLabel } from "@/lib/scheduling-issues";
-import { termName as termLabel } from "@/lib/timetable-export";
 import { withDayNames } from "@/lib/timetable";
 import { cn } from "@/lib/utils";
 import { IconBadge, PageHeader, Panel, SHADOW } from "@/components/scheduling-ui";
@@ -22,7 +22,7 @@ import { latestDrafts } from "@/lib/scheduling-runs";
 
 type Props =
   | { state: "off" | "empty" | "error" }
-  | { state: "ok"; runs: Run[]; run: Run; classes: number; findings: Finding[]; sections: Record<string, SectionInfo>; canGenerate?: boolean };
+  | { state: "ok"; runs: Run[]; run: Run; semesters: Semester[]; classes: number; findings: Finding[]; sections: Record<string, SectionInfo>; canGenerate?: boolean };
 
 /** Each category's icon and a small status dot; the numbers themselves stay in the text colour. */
 const CAT: Record<Category, { icon: LucideIcon; dot: string; empty: string }> = {
@@ -57,7 +57,7 @@ function GenerateBar({ run }: { run: Run }) {
       <IconBadge icon={Sparkles} />
       <p className="flex-1 text-sm">
         <span className="font-medium">Generate a draft</span>
-        <span className="text-muted-foreground"> from {run.label}: the solver fixes clashes and changes as little as it can. This timetable stays as it is.</span>
+        <span className="text-muted-foreground"> from {run.label}: the Scheduler fixes clashes and changes as little as it can. This timetable stays as it is.</span>
       </p>
       <Button size="sm" variant="outline" onClick={() => void go()} disabled={busy}>{busy ? <><Loader2 className="animate-spin" /> Building, up to a minute</> : "Generate draft"}</Button>
       {msg && <p role={msg.ok ? "status" : "alert"} className={cn("basis-full text-sm", msg.ok ? "text-emerald-700 dark:text-emerald-400" : "text-destructive")}>{msg.text}</p>}
@@ -68,7 +68,7 @@ function GenerateBar({ run }: { run: Run }) {
 function Notice({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
-      <PageHeader crumb={null} title="Issues" sub="Every problem in the timetable in plain words, with a checked fix where there is one." />
+      <PageHeader title="Schedule Checks" sub="Every problem in the timetable in plain words, with a checked fix where there is one." />
       <div className="flex flex-col items-center gap-2 rounded-2xl border border-dashed bg-card px-6 py-14 text-center">
         <p className="font-medium">{title}</p>
         <p className="max-w-md text-sm text-muted-foreground">{children}</p>
@@ -250,8 +250,8 @@ export function SchedulingIssuesView(props: Props) {
 
   if (props.state !== "ok") {
     const [title, body] = {
-      off: ["Course scheduling isn't connected", "Set COURSE_SCHEDULING_DATABASE_URL to the course scheduler's database to see its checks here."],
-      error: ["Couldn't reach the course scheduling data", "Try again in a moment. If it keeps happening, check COURSE_SCHEDULING_DATABASE_URL."],
+      off: ["The Scheduler isn't connected", "Ask your administrator to connect the Scheduler."],
+      error: ["Couldn't reach the Scheduler", "Try again in a moment. If it keeps happening, tell your administrator."],
       empty: ["No timetable yet", "Import the term's file on the Dashboard, then its checks show here."],
     }[props.state];
     return <Notice title={title}>{body}</Notice>;
@@ -268,9 +268,9 @@ export function SchedulingIssuesView(props: Props) {
 
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-5">
-      <PageHeader crumb={<SemesterCrumbText term={run.term} />} title="Issues"
+      <PageHeader title="Schedule Checks"
         sub={<span className="inline-flex items-center gap-2">Every problem in {run.label} in plain words, with a checked fix where there is one{latest && <LatestTag />}</span>}
-        actions={<RunPicker runs={runs} run={run} href={(id) => `/scheduling/issues?run=${id}`} />} />
+        actions={<><SemesterPicker semesters={props.semesters} current={run.term} href={(id) => `/scheduling/issues?term=${id}`} /><RunPicker runs={runs} run={run} href={(id) => `/scheduling/issues?run=${id}`} /></>} />
 
       {!run.checked ? (
         <p className="rounded-2xl border border-dashed bg-card px-5 py-12 text-center text-sm text-muted-foreground">This timetable hasn&apos;t been checked yet.</p>
@@ -349,4 +349,3 @@ export function SchedulingIssuesView(props: Props) {
 }
 
 /** The semester name inside the page's breadcrumb. */
-const SemesterCrumbText = ({ term }: { term: string }) => <span className="text-foreground">{termLabel(term)}</span>;

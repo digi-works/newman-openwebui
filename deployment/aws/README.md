@@ -159,7 +159,23 @@ Run from the `deployment/aws` folder. `.env` and the data volumes are never touc
 4. If the update changed Digi's instructions (listed under **This update**), add the new lines by hand in Open WebUI > Workspace > Models > Digi > System prompt. `connect-owui.py` never changes the prompt of an existing Digi.
 5. Check: sign in, open **Settings > AI connection** (Open WebUI should show as connected), and ask Digi a question in **New chat**.
 
-### This update: course scheduling Dashboard, Plan next term and History (QA instance only)
+### This update: Scheduler round 2 feedback, wording and layout (QA instance only)
+- Portal image, Scheduler section (NU-82 round 2):
+  - Wording: "Course Scheduler" reads **Scheduler** (the AI page is **Scheduler chat**), "Issues" reads **Schedule Checks**, Instructor never Faculty, the Term data column "How" reads **Modality**, and no developer words on screen.
+  - One button-style **Term** selector on Dashboard, Term data, Schedule Checks and Timetable; the term dropdown shows draft counts and **[Current Active Term]** / **[Current Planning Term]** from Newman's academic calendar. No breadcrumbs.
+  - Dashboard: Term and Import term file side by side, then a compact **Plan next term** with hover text; a term with no file shows one line instead of a big box; the Flexible schedule percentage stays inside its tile.
+  - Term data opens on the planning term (not the Dashboard's choice), its heading shows the term code (2026FA), and the "Imported from…" line is gone (it is in History).
+  - Timetable opens on the draft marked final, else the term's starting point, now called **Original Rollover** for a rolled-over term.
+- One small database migration (`0021_scheduler_names.sql`) runs by itself at start: it renames the permission text to **See the Scheduler**. Roles and grants don't change.
+- Nothing to change in `.env`, `docker-compose.yml`, the Caddyfile, the tool modules or Digi's instructions; the scheduler and Strands images stay as they are. If the previous update is already in place, run:
+  ```bash
+  git pull
+  docker load -i ../image/digiworks-portal.tar.gz
+  docker compose --profile scheduler --profile strands up -d
+  ```
+  Check: sign in as an Admin, open **Scheduler > Dashboard** and the Term dropdown (Fall 2026 [Current Active Term], Spring 2027 [Current Planning Term]), then **Term data** (opens on Spring 2027).
+
+### Earlier update: course scheduling Dashboard, Plan next term and History (QA instance only)
 - Portal image, Scheduling section:
   - **Dashboard** (new first page): term picker, health over drafts, timetables list, and **Plan next term**, which rolls a timetable into a later term; the scheduler makes the first draft and fixes its clashes.
   - **Issues**: fixes are selected together and published as one draft; the bigger class in a clash is marked Priority; a **Needs review** list of classes with no or few students (under 5), which suggested fixes never move.
