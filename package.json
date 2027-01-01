@@ -1,0 +1,11 @@
+{
+  "name": "newman-openwebui",
+  "private": true,
+  "scripts": {
+    "build": "npm run build:portal && npm run build:strands",
+    "build:portal": "docker build -t digiworks-portal:release deployment/image/portal",
+    "build:strands": "docker build -t digiworks-strands:release deployment/image/portal/strands-runtime",
+    "build:scheduler": "docker build -t course-scheduler:release course-scheduler",
+    "clean": "docker compose -f deployment/aws/docker-compose.yml --profile strands --profile scheduler down --remove-orphans; for img in digiworks-portal:release digiworks-strands:release course-scheduler:release; do docker image inspect \"$img\" >/dev/null 2>&1 && docker rmi -f \"$img\" || true; done"
+  }
+}

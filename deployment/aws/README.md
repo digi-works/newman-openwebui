@@ -382,7 +382,11 @@ Run from the `deployment/aws` folder. `.env` and the data volumes are never touc
   > - When someone asks whether a specific room is free, call check_room_availability with the room, date, start and end time (ask for the end time if they did not give one). Never say a specific room is free or taken without it, and repeat its answer as it is.
 
 ## Building the portal image
-The portal image is built from `../image/portal`. CI publishes it to GHCR. For a local build:
+The portal image is built from `../image/portal`. CI publishes it to GHCR. For a local build, from the repository root:
+```bash
+npm run build
+```
+That builds `digiworks-portal:release` and `digiworks-strands:release`. To stop the local stack and remove those images, from the repository root: `npm run clean`. `.env` and the data volumes are left in place. The same images can still be built one at a time:
 ```bash
 cd deployment/image/portal
 docker build -t digiworks-portal:release .
