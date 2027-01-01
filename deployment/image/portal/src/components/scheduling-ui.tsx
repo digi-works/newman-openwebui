@@ -1,6 +1,5 @@
-import { ChevronRight, type LucideIcon } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import type { Source } from "@/lib/term-data";
-import { termName } from "@/lib/timetable-export";
 import { cn } from "@/lib/utils";
 
 /* Shared look for the scheduling pages (Dashboard, Term data): page header, cards with an icon, and status tones. */
@@ -15,21 +14,12 @@ export const TONE = {
 
 export const SHADOW = "shadow-[0_1px_2px_rgba(0,0,0,0.03),0_4px_16px_-8px_rgba(0,0,0,0.06)]";
 
-/** "COURSE SCHEDULING › FALL 2026": which semester this page shows, on every scheduling page. */
-export function SemesterCrumb({ term, children }: { term?: string | null; children?: React.ReactNode }) {
-  return (
-    <div className="flex items-center gap-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">
-      Course scheduling{(children || term) && <><ChevronRight className="size-3" />{children ?? <span className="text-foreground">{termName(term!)}</span>}</>}
-    </div>
-  );
-}
-
-export function PageHeader({ crumb, title, sub, actions }: { crumb: React.ReactNode; title: string; sub?: React.ReactNode; actions?: React.ReactNode }) {
+/** A Scheduler page's title, with the term button and other actions on the right. No breadcrumb (NU-84): the term button says which term. */
+export function PageHeader({ title, sub, actions }: { title: string; sub?: React.ReactNode; actions?: React.ReactNode }) {
   return (
     <header className="flex flex-wrap items-end gap-4">
       <div className="mr-auto min-w-0">
-        <SemesterCrumb>{crumb}</SemesterCrumb>
-        <h1 className="mt-1 text-3xl font-semibold tracking-tight">{title}</h1>
+        <h1 className="text-3xl font-semibold tracking-tight">{title}</h1>
         {sub && <p className="mt-1 text-sm text-muted-foreground">{sub}</p>}
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
@@ -55,7 +45,7 @@ export function Panel({ icon: Icon, title, sub, action, className, children }: {
   icon: LucideIcon; title: string; sub?: React.ReactNode; action?: React.ReactNode; className?: string; children: React.ReactNode;
 }) {
   return (
-    <section className={cn("flex flex-col rounded-2xl border bg-card", SHADOW, className)}>
+    <section className={cn("flex min-w-0 flex-col rounded-2xl border bg-card", SHADOW, className)}>
       <header className="flex items-start gap-3 px-5 pt-4">
         <IconBadge icon={Icon} />
         <div className="min-w-0 flex-1">

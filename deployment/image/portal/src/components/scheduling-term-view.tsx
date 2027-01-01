@@ -7,12 +7,12 @@ import { ChevronRight, FileSpreadsheet, Table2, Wrench } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { VIZ } from "@/components/scheduling-charts";
 import { ImportTermButton } from "@/components/scheduling-import";
+import { SemesterPicker } from "@/components/scheduling-semester-picker";
 import { type Tab, TermBrowse } from "@/components/scheduling-term-browse";
 import { PageHeader, Panel, SHADOW } from "@/components/scheduling-ui";
 import { campusTime } from "@/lib/campus-time";
 import type { Semester, termData, TermSummary } from "@/lib/course-scheduling";
 import { HOW_LABEL, howOf, instructorCounts } from "@/lib/term-data";
-import { termName } from "@/lib/timetable-export";
 import { cn } from "@/lib/utils";
 
 type Props = ({ state: "off" | "error" } | { state: "empty"; semesters: Semester[] } | { state: "ok"; summary: TermSummary; semesters: Semester[]; data: Awaited<ReturnType<typeof termData>> })
@@ -35,25 +35,19 @@ export function SchedulingTermView(props: Props) {
 
   const header = (
     <PageHeader
-      crumb={ok && ok.summary.terms.length > 1 ? (
-        <select aria-label="Term" value={ok.summary.term} onChange={(e) => router.push(`/scheduling/term?term=${encodeURIComponent(e.target.value)}`)}
-          className="rounded-md bg-transparent font-medium tracking-wide text-foreground uppercase outline-none hover:bg-muted">
-          {ok.summary.terms.map((t) => <option key={t} value={t}>{termName(t)}</option>)}
-        </select>
-      ) : <span className="text-foreground">{ok ? termName(ok.summary.term) : "Term"}</span>}
       title="Term data"
-      sub={ok ? <>{ok.summary.imports[0]!.file?.startsWith("Rolled over") ? <span className="font-medium text-foreground">{ok.summary.imports[0]!.file}</span>
-        : <>From <span className="font-medium text-foreground">{ok.summary.imports[0]!.file ?? "the university's file"}</span></>} · {ok.summary.imports[0]!.file?.startsWith("Rolled over") ? "planned" : "imported"} {when(ok.summary.imports[0]!.at)}{ok.summary.imports[0]!.by ? ` by ${ok.summary.imports[0]!.by}` : ""}</>
-        : "Newman's class list for the term: every class, room and instructor."}
+      sub={ok ? undefined : "Newman's class list for the term: every class, room and instructor."}   // which file and when is in History (NU-97)
       actions={<>
-        {ok && <Button variant="outline" className="h-9" render={<Link href={`/scheduling/issues?run=${ok.summary.imports[0]!.runId}`} />}><Wrench /> See its issues</Button>}
+        {/* the same term button as every page; picking here doesn't change the Dashboard's term (NU-95) */}
+        {ok && <SemesterPicker semesters={ok.semesters} current={ok.summary.term} onChange={(id) => router.push(`/scheduling/term?term=${encodeURIComponent(id)}`)} />}
+        {ok && <Button variant="outline" className="h-9" nativeButton={false} render={<Link href={`/scheduling/issues?run=${ok.summary.imports[0]!.runId}`} />}><Wrench /> Open Schedule Checks</Button>}
         {props.canImport && <ImportTermButton semesters={"semesters" in props ? props.semesters : []} term={ok?.summary.term} />}
       </>}
     />
   );
 
   if (!ok) {
-    const text = { off: "Course scheduling isn't connected.", error: "Couldn't reach the course scheduling data. Try again in a moment.", empty: "No term is loaded yet." }[props.state as "off" | "error" | "empty"];
+    const text = { off: "The Scheduler isn't connected.", error: "Couldn't reach the Scheduler. Try again in a moment.", empty: "No term is loaded yet." }[props.state as "off" | "error" | "empty"];
     return (
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
         {header}
@@ -97,8 +91,8 @@ export function SchedulingTermView(props: Props) {
       </div>
 
       <div id="browse" className="scroll-mt-4">
-        <Panel icon={Table2} title="Browse the term" sub="Every class, room and instructor this term">
-          <TermBrowse key={focusKey} focus={focus} tab={tab} runId={latest.runId} {...ok.data} onTab={(v) => {
+        <Panel icon={Table2} title={t.term}>   {/* the term code, e.g. 2026FA (NU-96) */}
+          <TermBrowse key={focusKey} focus={focus} tab={tab} runId={latest.runId} term={t.term} {...ok.data} onTab={(v) => {
             setTab(v);
             window.history.replaceState(null, "", `/scheduling/term?${new URLSearchParams({ term: t.term, tab: v })}`);
           }} />

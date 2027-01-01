@@ -15,7 +15,7 @@ export async function POST(req: Request) {
   const user = await getSessionUser();
   if (!user || user.mustChangePassword) return Response.json({ error: "Please sign in again." }, { status: 401 });
   if (!can(user, P.schedulingView) || !can(user, P.schedulingManage)) return Response.json({ error: "You can't import term files." }, { status: 403 });
-  if (!schedulingEnabled()) return Response.json({ error: "Course scheduling isn't connected." }, { status: 503 });
+  if (!schedulingEnabled()) return Response.json({ error: "The Scheduler isn't connected." }, { status: 503 });
   if (Number(req.headers.get("content-length") ?? 0) > MAX_BYTES + 64 * 1024) return Response.json({ error: "The file is larger than 10 MB." }, { status: 413 });
 
   const form = await req.formData().catch(() => null);

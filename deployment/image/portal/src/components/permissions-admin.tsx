@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
-import { Loader2, Lock, Plus, Save, Trash2 } from "lucide-react";
+import { Lightbulb, Loader2, Lock, Plus, Save, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -63,6 +63,15 @@ export function PermissionsAdmin({ roles, catalog }: { roles: RoleRow[]; catalog
     if (out) {
       setDrafts((d) => { const { [role!.id]: _gone, ...rest } = d; void _gone; return rest; });
       setNotice(`Saved. People with the ${role!.name} role get the change on their next request.`);
+      router.refresh();
+    }
+  }
+
+  /** Saved straight away, for any role including Admin (NU-91). */
+  async function setDidYouKnow(on: boolean) {
+    const out = await call(`/api/admin/roles/${role!.id}`, "PUT", { didYouKnow: on }, "tips");
+    if (out) {
+      setNotice(`${on ? "Turned on" : "Turned off"} "Did you know?" for the ${role!.name} role. People with it see the change when they next open a page.`);
       router.refresh();
     }
   }
@@ -134,6 +143,20 @@ export function PermissionsAdmin({ roles, catalog }: { roles: RoleRow[]; catalog
           )}
           {notice && <p role="status" className="rounded-lg border border-emerald-600/30 bg-emerald-50 px-3 py-2 text-sm text-emerald-900 dark:bg-emerald-400/10 dark:text-emerald-200">{notice}</p>}
           {error && <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>}
+
+          <label className="flex cursor-pointer items-center gap-3 rounded-xl border bg-card px-4 py-3 text-sm">
+            <Lightbulb className="size-4 shrink-0 text-[oklch(0.5_0.17_22)]" />
+            <span className="flex-1">
+              <span className="font-medium">Show &ldquo;Did you know?&rdquo;</span>
+              <span className="block text-xs text-muted-foreground">The rotating Newman facts and tips in the top bar. Turned off, people with this role don&apos;t see it{role.grantsAll ? "; this one can be changed for Admin too" : ""}.</span>
+            </span>
+            {busy === "tips" && <Loader2 className="size-4 animate-spin text-muted-foreground" />}
+            <button type="button" role="switch" aria-checked={role.didYouKnow} aria-label={`Show Did you know for ${role.name}`} disabled={busy !== null}
+              onClick={() => setDidYouKnow(!role.didYouKnow)}
+              className={cn("relative h-6 w-11 shrink-0 rounded-full transition-colors disabled:opacity-60", role.didYouKnow ? "bg-primary" : "bg-muted-foreground/30")}>
+              <span className={cn("absolute top-0.5 left-0.5 size-5 rounded-full bg-background shadow transition-transform", role.didYouKnow && "translate-x-5")} />
+            </button>
+          </label>
 
           <div className="divide-y rounded-xl border bg-card">
             {modules.map(([module, perms]) => {

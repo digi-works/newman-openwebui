@@ -159,7 +159,50 @@ Run from the `deployment/aws` folder. `.env` and the data volumes are never touc
 4. If the update changed Digi's instructions (listed under **This update**), add the new lines by hand in Open WebUI > Workspace > Models > Digi > System prompt. `connect-owui.py` never changes the prompt of an existing Digi.
 5. Check: sign in, open **Settings > AI connection** (Open WebUI should show as connected), and ask Digi a question in **New chat**.
 
-### This update: course scheduling Dashboard, Plan next term and History (QA instance only)
+### This update: Timetable weeks and exports, Scheduler chat sessions, Did you know per role (QA instance only)
+- Portal image (NU-82 round 2):
+  - **Timetable** (NU-119 to NU-123): Monday to Sunday always, 7am to 10pm with every hour labelled; a **Week** picker (whole term, or one week at a time with dates, so 8-week and partial-term classes show only in their weeks); a class that meets at different times on different days is drawn at each day's own time; **Export** offers PDF and Excel only, and the PDF is titled by the room, instructor, subject or group with the term under it, without the exporter, draft label, Enrolled, Changed or Problems.
+  - **Scheduler chat** (NU-125 to NU-127): keeps its place when you switch pages, refresh or lose the connection; sessions are listed under **Recent chats** (kept in the browser while the Scheduler chat is a preview); **New chat** asks Digi or Scheduler chat.
+  - **Did you know?** (NU-91): Settings > Permissions has a per-role switch, Admin included.
+- One database migration, `0022_did_you_know_per_role.sql` (adds `roles.show_did_you_know`, on for every role). The portal applies it by itself when it starts. Nothing to change in `.env`, `docker-compose.yml`, the Caddyfile, the tool modules or Digi's instructions; the scheduler and Strands images stay as they are. If the previous update is already in place, run:
+  ```bash
+  git pull
+  docker load -i ../image/digiworks-portal.tar.gz
+  docker compose --profile scheduler --profile strands up -d
+  ```
+  Check: sign in as an Admin, open **Scheduler > Timetable**, pick **Week 2**; click **New chat** and see both choices; open **Settings > Permissions > Admin** and see the **Show "Did you know?"** switch.
+
+### Earlier update: Term data table, sort, filter, views and export (QA instance only)
+- Portal image, Scheduler > Term data > Classes (NU-82 round 2, NU-99 to NU-112):
+  - Separate columns (Course, Number, Section, Title, Day, Start time, End time, Room, Instructor, Enrolled, Seat limit, Room type, Modality, Starts, Institute, Status); the default view shows Course, Number, Section, Day, Start time, End time, Room and Instructor.
+  - A class that meets at different times on different days stays on one row, a line per day.
+  - Click a header to sort, drag it to move the column; one **Filter** button for every column; **Columns** and **Views** (Default, Instructor, Room, and named views saved in the browser).
+  - Comma-separated search (e.g. `NSG 4053, Smith, EH120`), and **Export** of the filtered table as Excel, CSV, or PDF with the Newman logo (new route `POST /api/scheduling/term/export`, needs "See the Scheduler").
+- No database migration. Nothing to change in `.env`, `docker-compose.yml`, the Caddyfile, the tool modules or Digi's instructions; the scheduler and Strands images stay as they are. If the previous update is already in place, run:
+  ```bash
+  git pull
+  docker load -i ../image/digiworks-portal.tar.gz
+  docker compose --profile scheduler --profile strands up -d
+  ```
+  Check: sign in as an Admin, open **Scheduler > Term data > Classes**, search `HNRS 1004, ACCT 2113`, then **Export > PDF**.
+
+### Earlier update: Scheduler round 2 feedback, wording and layout (QA instance only)
+- Portal image, Scheduler section (NU-82 round 2):
+  - Wording: "Course Scheduler" reads **Scheduler** (the AI page is **Scheduler chat**), "Issues" reads **Schedule Checks**, Instructor never Faculty, the Term data column "How" reads **Modality**, and no developer words on screen.
+  - One button-style **Term** selector on Dashboard, Term data, Schedule Checks and Timetable; the term dropdown shows draft counts and **[Current Active Term]** / **[Current Planning Term]** from Newman's academic calendar. No breadcrumbs.
+  - Dashboard: Term and Import term file side by side, then a compact **Plan next term** with hover text; a term with no file shows one line instead of a big box; the Flexible schedule percentage stays inside its tile.
+  - Term data opens on the planning term (not the Dashboard's choice), its heading shows the term code (2026FA), and the "Imported from…" line is gone (it is in History).
+  - Timetable opens on the draft marked final, else the term's starting point, now called **Original Rollover** for a rolled-over term.
+- One small database migration (`0021_scheduler_names.sql`) runs by itself at start: it renames the permission text to **See the Scheduler**. Roles and grants don't change.
+- Nothing to change in `.env`, `docker-compose.yml`, the Caddyfile, the tool modules or Digi's instructions; the scheduler and Strands images stay as they are. If the previous update is already in place, run:
+  ```bash
+  git pull
+  docker load -i ../image/digiworks-portal.tar.gz
+  docker compose --profile scheduler --profile strands up -d
+  ```
+  Check: sign in as an Admin, open **Scheduler > Dashboard** and the Term dropdown (Fall 2026 [Current Active Term], Spring 2027 [Current Planning Term]), then **Term data** (opens on Spring 2027).
+
+### Earlier update: course scheduling Dashboard, Plan next term and History (QA instance only)
 - Portal image, Scheduling section:
   - **Dashboard** (new first page): term picker, health over drafts, timetables list, and **Plan next term**, which rolls a timetable into a later term; the scheduler makes the first draft and fixes its clashes.
   - **Issues**: fixes are selected together and published as one draft; the bigger class in a clash is marked Priority; a **Needs review** list of classes with no or few students (under 5), which suggested fixes never move.

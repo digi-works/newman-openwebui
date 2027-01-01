@@ -35,6 +35,8 @@ describe("the timetable picker", () => {
     assert.equal(madeWhen("2026-12-04T21:58:00Z"), "Dec 4, 3:58 PM");
     assert.equal(madeBy("aakashj@digiworks.ai"), "aakashj");
     assert.equal(madeBy("load_real"), "load_real");
+    assert.equal(madeBy("scheduler.solve"), "Scheduler (automatic)");   // never the program name (NU-85)
+    assert.equal(madeBy("real/load_real.py"), "Scheduler team");
     assert.equal(madeBy(null), null);
   });
 

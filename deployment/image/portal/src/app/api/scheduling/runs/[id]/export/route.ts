@@ -9,8 +9,8 @@ const PLURAL: Record<View, string> = { room: "Rooms", instructor: "Instructors",
 async function allowed() {
   const user = await getSessionUser();
   if (!user || user.mustChangePassword) return { error: Response.json({ error: "Please sign in again." }, { status: 401 }) };
-  if (!can(user, P.schedulingView)) return { error: Response.json({ error: "You can't see course scheduling." }, { status: 403 }) };
-  if (!schedulingEnabled()) return { error: Response.json({ error: "Course scheduling isn't connected." }, { status: 503 }) };
+  if (!can(user, P.schedulingView)) return { error: Response.json({ error: "You can't see the Scheduler." }, { status: 403 }) };
+  if (!schedulingEnabled()) return { error: Response.json({ error: "The Scheduler isn't connected." }, { status: 503 }) };
   return { user };
 }
 

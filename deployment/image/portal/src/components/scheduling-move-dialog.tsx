@@ -176,7 +176,7 @@ export function MoveClassDialog({ runId, sectionId, title, onClose }: { runId: n
 
             <label className="text-sm">
               <span className="mb-1 block font-medium">Reason <span className="font-normal text-muted-foreground">(shown with the change on review)</span></span>
-              <input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={300} placeholder="e.g. Faculty asked to move it to Monday"
+              <input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={300} placeholder="e.g. Instructor asked to move it to Monday"
                 className="h-9 w-full rounded-lg border bg-card px-3 text-sm" />
             </label>
 

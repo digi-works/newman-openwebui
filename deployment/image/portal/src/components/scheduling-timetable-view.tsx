@@ -2,35 +2,35 @@
 
 import { useCallback, useMemo, useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, MousePointerClick, MoveRight, X } from "lucide-react";
+import { AlertTriangle, ChevronLeft, ChevronRight, MousePointerClick, MoveRight, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { MoveClassDialog } from "@/components/scheduling-move-dialog";
 import { ExportMenu } from "@/components/scheduling-export-menu";
 import { LatestTag, RunPicker } from "@/components/scheduling-run-picker";
 import { latestDrafts } from "@/lib/scheduling-runs";
 import { SegmentedTabs } from "@/components/segmented-tabs";
-import type { Run } from "@/lib/course-scheduling";
+import type { Run, Semester } from "@/lib/course-scheduling";
 import { ruleTitle, sectionName } from "@/lib/scheduling-issues";
-import { type Block, DAY_NAME, DAYS, type Meeting, type View, dayNames, hasClash, hours, layout, options, pick, time12 } from "@/lib/timetable";
+import { type Block, DAY_NAME, DAYS, dayLabel, type Meeting, type View, dayNames, hasClash, hours, inWeek, layout, options, pick, termWeeks, time12 } from "@/lib/timetable";
 import { cn } from "@/lib/utils";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { SemesterCrumb } from "@/components/scheduling-ui";
+import { SemesterPicker } from "@/components/scheduling-semester-picker";
 
 type Groups = Record<string, { label: string; courses: string[] }>;
 type Props =
   | { state: "off" | "empty" | "error" }
-  | { state: "ok"; runs: Run[]; run: Run; rows: Meeting[]; groups: Groups; view: View; choice: string | null; canMove?: boolean };
+  | { state: "ok"; runs: Run[]; run: Run; semesters: Semester[]; rows: Meeting[]; groups: Groups; view: View; choice: string | null; canMove?: boolean };
 
 const VIEWS: { value: View; label: string }[] = [
   { value: "instructor", label: "Instructor" }, { value: "room", label: "Room" }, { value: "subject", label: "Subject" }, { value: "group", label: "Student group" },
 ];
-const PX = 1.05;   // pixels per minute
+const hhmm = (min: number) => time12(`${String(Math.floor(min / 60)).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`);
+const PX = 0.8;   // pixels per minute: 7 am to 10 pm fits on a screen (NU-120)
 
-function Title({ latest, term }: { latest?: boolean; term?: string }) {
+function Title({ latest }: { latest?: boolean }) {
   return (
     <div>
-      <SemesterCrumb term={term} />
-      <h1 className="mt-1 flex items-center gap-2.5 text-3xl font-semibold tracking-tight">Timetable{latest && <LatestTag label="Latest draft" />}</h1>
+      <h1 className="flex items-center gap-2.5 text-3xl font-semibold tracking-tight">Timetable{latest && <LatestTag label="Latest draft" />}</h1>
       <p className="text-sm text-muted-foreground">The week for one room, instructor, subject or student group. Hover a class to see its room; click it for details.</p>
     </div>
   );
@@ -51,8 +51,8 @@ function whyHere(m: Meeting): string | null {
 function Status({ m }: { m: Meeting }) {
   const hard = m.problems.filter((p) => p.basis === "real");
   if (m.needsTime && !m.days) return <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-950/50 dark:text-amber-300">Not placed</span>;
-  if (hard.length) return <span className="rounded-full bg-red-100 px-2 py-0.5 text-xs font-medium text-red-800 dark:bg-red-950/50 dark:text-red-300">{hard.length === 1 ? "1 issue" : `${hard.length} issues`}</span>;
-  return <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300">No issues</span>;
+  if (hard.length) return <span className="rounded-full bg-red-100 px-2 py-0.5 text-xs font-medium text-red-800 dark:bg-red-950/50 dark:text-red-300">{hard.length === 1 ? "1 problem" : `${hard.length} problems`}</span>;
+  return <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300">No problems</span>;
 }
 
 function Details({ m, runId, onClose, onMove }: { m: Meeting | null; runId: number; onClose: () => void; onMove?: () => void }) {
@@ -93,7 +93,7 @@ function Details({ m, runId, onClose, onMove }: { m: Meeting | null; runId: numb
         <div className="rounded-lg border border-red-600/20 bg-red-50 px-3 py-2 dark:bg-red-950/30">
           <p className="mb-1 flex items-center gap-1.5 font-medium text-red-800 dark:text-red-300"><AlertTriangle className="size-3.5" /> Problems</p>
           <ul className="list-disc pl-5">{hard.map((p, i) => <li key={i}>{ruleTitle(p.rule)}</li>)}</ul>
-          <Link href={`/scheduling/issues?run=${runId}`} className="mt-1 inline-block text-xs underline">See the fixes in Issues</Link>
+          <Link href={`/scheduling/issues?run=${runId}`} className="mt-1 inline-block text-xs underline">See the fixes in Schedule Checks</Link>
         </div>
       )}
     </aside>
@@ -121,7 +121,7 @@ function NotPlaced({ here, total, runId, onPick }: { here: Meeting[]; total: num
           {here.length > 5 && <li className="text-xs text-muted-foreground">and {here.length - 5} more here</li>}
         </ul>
       )}
-      {total > 0 && <Link href={`/scheduling/issues?run=${runId}`} className="mt-3 inline-block text-xs underline">See all {total} in Issues</Link>}
+      {total > 0 && <Link href={`/scheduling/issues?run=${runId}`} className="mt-3 inline-block text-xs underline">See all {total} in Schedule Checks</Link>}
     </aside>
   );
 }
@@ -137,14 +137,14 @@ function BlockView({ b, top, view, onPick, active }: { b: Block; top: number; vi
   return (
     <Tooltip>
     <TooltipTrigger delay={150} render={<button onClick={() => onPick(m)} aria-label={`${b.members.map((x) => `${sectionName(x.id)} ${x.title}`).join(", ")}. ${where}`} />}
-      className={cn("absolute overflow-hidden rounded-md border px-1.5 py-1 text-left text-[11px] leading-tight shadow-sm transition-colors",
+      className={cn("absolute overflow-hidden rounded-[5px] border px-1 py-0.5 text-left text-[10px] leading-[1.2] shadow-sm transition-colors",
         active ? "border-primary bg-primary text-primary-foreground"
           : together ? "border-dashed border-violet-400 bg-violet-50 text-violet-900 hover:bg-violet-100 dark:bg-violet-950/40 dark:text-violet-200"
             : cn("border-indigo-200 bg-indigo-50 text-indigo-950 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-100", m.half && "bg-indigo-50/60"),
         clash && "border-2 border-red-600")}
-      style={{ top: (b.start - top) * PX, height: Math.max(18, (b.end - b.start) * PX - 2), left: `calc(${b.lane * width}% + 2px)`, width: `calc(${width}% - 4px)` }}>
+      style={{ top: (b.start - top) * PX, height: Math.max(16, (b.end - b.start) * PX - 1), left: `calc(${b.lane * width}% + 1px)`, width: `calc(${width}% - 2px)` }}>
       <div className="truncate font-mono font-semibold">{sectionName(m.id)}{together ? ` ×${b.members.length}` : ""}</div>
-      <div className={sub}>{together ? "Taught together · " : ""}{time12(m.start!)}–{time12(m.end!)}{m.half ? ` · ${m.half === "first" ? "1st" : "2nd"} 8 wks` : ""}</div>
+      <div className={sub}>{together ? "Taught together · " : ""}{hhmm(b.start)}–{hhmm(b.end)}{m.half ? ` · ${m.half === "first" ? "1st" : "2nd"} 8 wks` : ""}</div>
       {other && <div className={sub}>{other}</div>}
     </TooltipTrigger>
     {/* a small label outside the block: the room and its building */}
@@ -171,17 +171,23 @@ export function SchedulingTimetableView(props: Props) {
   const [choice, setChoice] = useState<string | null>(ok ? props.choice : null);
   const [picked, setPicked] = useState<Meeting | null>(null);
   const [moving, setMoving] = useState<Meeting | null>(null);
+  const [weekN, setWeekN] = useState<number | null>(null);   // null = the whole term (NU-119)
 
   const rows = useMemo(() => (ok ? props.rows : []), [ok, props]);
   const groups = useMemo(() => (ok ? props.groups : {}), [ok, props]);
   const opts = useMemo(() => options(rows.filter((r) => r.days), view, groups), [rows, view, groups]);
   const key = choice && opts.some((o) => o.value === choice) ? choice : opts[0]?.value ?? null;   // first in the list until one is chosen
-  const shown = useMemo(() => (key ? pick(rows, view, key, groups) : []), [rows, view, key, groups]);
+  const weeks = useMemo(() => termWeeks(rows), [rows]);
+  const week = weeks.find((w) => w.n === weekN) ?? null;
+  const shown = useMemo(() => {
+    const all = key ? pick(rows, view, key, groups) : [];
+    return week ? inWeek(all, week.monday) : all;   // one week: only the classes, and days, that meet in it
+  }, [rows, view, key, groups, week]);
   const blocks = useMemo(() => layout(shown), [shown]);
   const choicesFor = useCallback((v: View) => options(rows.filter((r) => r.days), v, groups), [rows, groups]);
 
   if (props.state !== "ok") {
-    const text = { off: "Course scheduling isn't connected.", error: "Couldn't reach the course scheduling data. Try again in a moment.", empty: "No timetable yet." }[props.state];
+    const text = { off: "The Scheduler isn't connected.", error: "Couldn't reach the Scheduler. Try again in a moment.", empty: "No timetable yet." }[props.state];
     return <div className="mx-auto flex w-full max-w-6xl flex-col gap-6"><Title /><p className="rounded-2xl border bg-card px-6 py-10 text-center text-sm text-muted-foreground">{text}</p></div>;
   }
   const { runs, run } = props;
@@ -191,7 +197,7 @@ export function SchedulingTimetableView(props: Props) {
     window.history.replaceState(null, "", `/scheduling/timetable?${q}`);
   };
   const [lo, hi] = hours(blocks);
-  const days = DAYS.filter((d) => d !== "S" && d !== "U" || blocks.some((b) => b.day === d));
+  const days = DAYS;   // Monday to Sunday, always (NU-120)
   const unplaced = shown.filter((m) => !m.days && m.needsTime);
   const noTime = shown.filter((m) => !m.days && !m.needsTime);   // online on their own time, arranged
   const unplacedAll = rows.filter((m) => !m.days && m.needsTime).length;
@@ -199,7 +205,8 @@ export function SchedulingTimetableView(props: Props) {
   return (
     <div className="mx-auto flex w-full max-w-7xl flex-col gap-5">
       <div className="flex flex-wrap items-end gap-4">
-        <div className="flex-1"><Title latest={latestDrafts(runs).has(run.id)} term={run.term} /></div>
+        <div className="flex-1"><Title latest={latestDrafts(runs).has(run.id)} /></div>
+        <SemesterPicker semesters={props.semesters} current={run.term} href={(id) => `/scheduling/timetable?term=${id}&view=${view}`} />
         <RunPicker runs={runs} run={run} href={(id) => `/scheduling/timetable?run=${id}&view=${view}${key ? `&key=${encodeURIComponent(key)}` : ""}`} />
         <ExportMenu runId={run.id} view={view} choice={key} choiceLabel={opts.find((o) => o.value === key)?.label ?? null} choices={choicesFor} />
       </div>
@@ -210,6 +217,19 @@ export function SchedulingTimetableView(props: Props) {
           className="h-9 min-w-64 rounded-lg border bg-card px-3 text-sm">
           {opts.map((o) => <option key={o.value} value={o.value}>{o.label}{o.detail ? ` · ${o.detail}` : ""} ({o.count} {o.count === 1 ? "class" : "classes"})</option>)}
         </select>
+        {weeks.length > 0 && (
+          <div className="flex items-center gap-1" role="group" aria-label="Week">
+            <button aria-label="Previous week" disabled={!week || week.n === 1} onClick={() => { setWeekN(week!.n - 1); setPicked(null); }}
+              className="inline-flex size-9 items-center justify-center rounded-lg border bg-card hover:bg-muted disabled:opacity-40"><ChevronLeft className="size-4" /></button>
+            <select aria-label="Week" value={weekN ?? ""} onChange={(e) => { setWeekN(e.target.value ? Number(e.target.value) : null); setPicked(null); }}
+              className="h-9 min-w-56 rounded-lg border bg-card px-3 text-sm">
+              <option value="">Whole term (every week)</option>
+              {weeks.map((w) => <option key={w.n} value={w.n}>{w.label}</option>)}
+            </select>
+            <button aria-label="Next week" disabled={!!week && week.n === weeks.length} onClick={() => { setWeekN(week ? week.n + 1 : 1); setPicked(null); }}
+              className="inline-flex size-9 items-center justify-center rounded-lg border bg-card hover:bg-muted disabled:opacity-40"><ChevronRight className="size-4" /></button>
+          </div>
+        )}
       </div>
 
       <div className="grid items-start gap-4 lg:grid-cols-[1fr_20rem]">
@@ -217,12 +237,17 @@ export function SchedulingTimetableView(props: Props) {
           {blocks.length === 0 ? (
             <p className="px-6 py-10 text-center text-sm text-muted-foreground">Nothing here meets at a set time.</p>
           ) : (
-            <div className="grid min-w-[640px]" style={{ gridTemplateColumns: `3.5rem repeat(${days.length}, 1fr)` }}>
+            <div className="grid min-w-[720px]" style={{ gridTemplateColumns: `3.25rem repeat(${days.length}, minmax(0, 1fr))` }}>
               <div className="border-b" />
-              {days.map((d) => <div key={d} className="border-b border-l px-2 py-2 text-center text-xs font-medium text-muted-foreground">{DAY_NAME[d]}</div>)}
+              {days.map((d) => (
+                <div key={d} className="border-b border-l px-1 py-1.5 text-center text-xs font-medium text-muted-foreground">
+                  {DAY_NAME[d]}{week && <span className="ml-1 font-normal">{dayLabel(week.monday, d)}</span>}
+                </div>
+              ))}
               <div className="relative" style={{ height: (hi - lo) * PX }}>
                 {Array.from({ length: (hi - lo) / 60 }, (_, i) => (
-                  <div key={i} className="absolute right-2 -translate-y-1/2 text-[10px] text-muted-foreground" style={{ top: i * 60 * PX }}>{i ? time12(`${String((lo + i * 60) / 60).padStart(2, "0")}:00`) : ""}</div>
+                  // every hour is labelled, the first too (so 8:00am is always there to read), NU-120
+                  <div key={i} className={cn("absolute right-1.5 text-[10px] text-muted-foreground", i ? "-translate-y-1/2" : "translate-y-0.5", lo + i * 60 === 480 && "font-semibold text-foreground")} style={{ top: i * 60 * PX }}>{time12(`${String((lo + i * 60) / 60).padStart(2, "0")}:00`)}</div>
                 ))}
               </div>
               {days.map((d) => (
@@ -257,7 +282,7 @@ export function SchedulingTimetableView(props: Props) {
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Legend />
-        <p className="text-xs text-muted-foreground">{props.canMove ? "To change a class, click it and choose Move this class, or use the fixes in " : "To change a class, use its fixes in "}<Link href={`/scheduling/issues?run=${run.id}`} className="underline">Issues</Link>.</p>
+        <p className="text-xs text-muted-foreground">{props.canMove ? "To change a class, click it and choose Move this class, or use the fixes in " : "To change a class, use its fixes in "}<Link href={`/scheduling/issues?run=${run.id}`} className="underline">Schedule Checks</Link>.</p>
       </div>
       {props.canMove && <MoveClassDialog key={moving?.id ?? "none"} runId={run.id} sectionId={moving?.id ?? null} title={moving?.title ?? ""} onClose={() => setMoving(null)} />}
     </div>

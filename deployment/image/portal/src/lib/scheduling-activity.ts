@@ -20,8 +20,8 @@ export type Activity = {
 
 /** Who, in words: people by their address, the import and the automatic solver by what they are. */
 export function whoDid(by: string | null): string {
-  if (!by || by === "real/load_real.py" || by === "the university (as run)") return "Course scheduler team";
-  if (by === "scheduler.solve") return "Course scheduler (automatic)";
+  if (!by || by === "real/load_real.py" || by === "the university (as run)") return "Scheduler team";
+  if (by === "scheduler.solve") return "Scheduler (automatic)";
   return by;
 }
 

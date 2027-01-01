@@ -20,6 +20,8 @@ export type ExportDoc = {
   generated: string;          // "Exported Dec 4, 2026, 4:30 PM by aakashj@digiworks.ai"
   records: Value[][];         // lined up with COLUMNS
   week: { days: string[]; blocks: Block[]; lo: number; hi: number } | null;   // only for one room, instructor, subject or group
+  /** The PDF's own header (NU-122): the room (instructor, subject, group) and the term, without the exporter or the draft's name. */
+  print?: { title: string; subtitle: string };
 };
 
 /**
@@ -38,10 +40,14 @@ const LOGO_RATIO = 221 / 152;
 const subtitle = (d: ExportDoc) => [d.scope ?? "Whole timetable", `${d.records.length} section${d.records.length === 1 ? "" : "s"}`, d.generated].join("  ·  ");
 const text = (v: Value) => (v == null ? "" : String(v));
 
-// Word and PDF have a page's width, so they show the columns a reader needs; Excel and CSV keep every column.
+// Word and PDF have a page's width, so they show the columns a reader needs; Excel and CSV keep every column. The PDF leaves out
+// Enrolled, Changed and Problems (NU-122): it is the timetable to read, not the draft to review.
 const PRINT = ["Section", "Title", "Days", "Start", "End", "Room", "Instructor", "Enrolled", "Changed", "Problems"] as const;
 const PRINT_AT = PRINT.map((c) => COLUMNS.indexOf(c));
 const PRINT_WEIGHT = [8, 20, 7, 6, 6, 9, 11, 5, 5, 14];   // relative column widths
+const PDF_COLS = ["Section", "Title", "Days", "Start", "End", "Room", "Instructor"] as const;
+const PDF_AT = PDF_COLS.map((c) => COLUMNS.indexOf(c));
+const PDF_WEIGHT = [9, 28, 10, 7, 7, 13, 16];
 
 /* ------------------------------------------------------------------ Excel */
 
@@ -108,7 +114,7 @@ export async function toDocx(d: ExportDoc): Promise<Buffer> {
     creator: "Ask Digi", title: d.title, description: subtitle(d),
     sections: [{
       properties: { page: { size: { orientation: PageOrientation.LANDSCAPE }, margin: { top: 720, bottom: 720, left: 720, right: 720 } } },
-      headers: { default: new Header({ children: [new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun({ text: "Ask Digi · Course scheduling", size: 16, color: "5B6475" })] })] }) },
+      headers: { default: new Header({ children: [new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun({ text: "Ask Digi · Scheduler", size: 16, color: "5B6475" })] })] }) },
       footers: { default: new Footer({ children: [new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ children: ["Page ", PageNumber.CURRENT, " of ", PageNumber.TOTAL_PAGES], size: 16, color: "5B6475" })] })] }) },
       children: [
         ...(logo() ? [new Paragraph({ spacing: { after: 120 }, children: [new ImageRun({ type: "png", data: logo()!, transformation: { width: Math.round(48 * LOGO_RATIO), height: 48 }, altText: { name: "Newman University", description: "Newman University logo", title: "Newman University" } })] })] : []),
@@ -140,10 +146,12 @@ function pageHeader(doc: PDFKit.PDFDocument, d: ExportDoc) {
   const img = pdfLogo.get(doc);
   const lh = 34, lw = img ? lh * LOGO_RATIO : 0, x = img ? M + lw + 10 : M;
   if (img) doc.image(img as unknown as Buffer, M, M - 2, { height: lh });
-  doc.font("Helvetica-Bold").fontSize(15).fillColor(INK).text(d.title, x, M, { width: M + W - x, lineBreak: false });
-  doc.font("Helvetica").fontSize(8.5).fillColor(MUTED).text(subtitle(d), x, M + 20, { width: M + W - x, lineBreak: false });
+  doc.font("Helvetica-Bold").fontSize(15).fillColor(INK).text(d.print?.title ?? d.title, x, M, { width: M + W - x, lineBreak: false });
+  doc.font("Helvetica").fontSize(8.5).fillColor(MUTED).text(d.print?.subtitle ?? subtitle(d), x, M + 20, { width: M + W - x, lineBreak: false });
   return M + 42;
 }
+
+const hm = (min: number) => time12(`${String(Math.floor(min / 60)).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`);
 
 /** The week, as on the Timetable page: a column per day, hours down the side, a box per class (side by side when they overlap). */
 function weekPage(doc: PDFKit.PDFDocument, d: ExportDoc, week: NonNullable<ExportDoc["week"]>) {
@@ -157,6 +165,7 @@ function weekPage(doc: PDFKit.PDFDocument, d: ExportDoc, week: NonNullable<Expor
   doc.moveTo(M + W, top + 14).lineTo(M + W, bottom).strokeColor(LINE).stroke();
   for (let t = week.lo; t <= week.hi; t += 60) {
     doc.moveTo(left, y(t)).lineTo(M + W, y(t)).strokeColor(LINE).dash(2, { space: 2 }).stroke().undash();
+    if (t === week.hi) break;   // the last line needs no label; it would sit on the note below
     const hh = `${String(Math.floor(t / 60)).padStart(2, "0")}:00`;
     doc.font("Helvetica").fontSize(7).fillColor(MUTED).text(time12(hh), M, y(t) - 3.5, { width: 38, align: "right", lineBreak: false });
   }
@@ -167,7 +176,8 @@ function weekPage(doc: PDFKit.PDFDocument, d: ExportDoc, week: NonNullable<Expor
     const clash = b.members.some(hasClash), m = b.members[0];
     doc.roundedRect(x, y0, w - 3, h, 2.5).lineWidth(clash ? 1.4 : 0.6).fillAndStroke(FILL, clash ? CLASH : "#AEB6C6");
     const names = b.members.map((s) => s.id.replace(/^\d{4}[A-Z]{2}-/, "").replace(/^([A-Z]+)(\d+)-?/, "$1 $2 ")).join(" / ");
-    const lines = [m.start && m.end ? `${time12(m.start)}–${time12(m.end)}` : "", m.instructor ?? "", m.room ?? ""].filter(Boolean).join("\n");
+    // this day's own time: a class can meet at different times on different days (NU-123)
+    const lines = [`${hm(b.start)}–${hm(b.end)}`, m.instructor ?? "", m.room ?? ""].filter(Boolean).join("\n");
     doc.font("Helvetica-Bold").fontSize(6.5).fillColor(INK).text(names, x + 3, y0 + 2.5, { width: w - 9, height: 8, lineBreak: false, ellipsis: true });
     if (h > 16) doc.font("Helvetica").fontSize(6).fillColor(MUTED).text(lines, x + 3, y0 + 11, { width: w - 9, height: h - 13, ellipsis: true });
   }
@@ -177,14 +187,14 @@ function weekPage(doc: PDFKit.PDFDocument, d: ExportDoc, week: NonNullable<Expor
 
 /** The sections as a table that runs over as many pages as it needs, its header repeated on each page. */
 function tablePages(doc: PDFKit.PDFDocument, d: ExportDoc, first: boolean) {
-  const total = PRINT_WEIGHT.reduce((a, b) => a + b, 0), widths = PRINT_WEIGHT.map((w) => (w / total) * W);
+  const total = PDF_WEIGHT.reduce((a, b) => a + b, 0), widths = PDF_WEIGHT.map((w) => (w / total) * W);
   const pad = 3, size = 7;
   let y = 0;
   const head = () => {
     y = pageHeader(doc, d);
     doc.rect(M, y, W, 15).fill(HEAD);
     let x = M;
-    PRINT.forEach((c, i) => { doc.font("Helvetica-Bold").fontSize(size).fillColor("#FFFFFF").text(c, x + pad, y + 4.5, { width: widths[i] - 2 * pad, lineBreak: false }); x += widths[i]; });
+    PDF_COLS.forEach((c, i) => { doc.font("Helvetica-Bold").fontSize(size).fillColor("#FFFFFF").text(c, x + pad, y + 4.5, { width: widths[i] - 2 * pad, lineBreak: false }); x += widths[i]; });
     y += 15;
   };
   if (!first) doc.addPage();
@@ -192,14 +202,13 @@ function tablePages(doc: PDFKit.PDFDocument, d: ExportDoc, first: boolean) {
   if (!d.records.length) { doc.font("Helvetica").fontSize(9).fillColor(MUTED).text("No sections in this view.", M, y + 8); return; }
   d.records.forEach((r, n) => {
     doc.font("Helvetica").fontSize(size);
-    const cells = PRINT_AT.map((at) => text(r[at]));
+    const cells = PDF_AT.map((at, i) => (i >= 2 && i <= 4 ? text(r[at]).replace(/ \/ /g, "\n") : text(r[at])));   // each day's time on its own line
     const h = Math.max(...cells.map((c, i) => doc.heightOfString(c || " ", { width: widths[i] - 2 * pad }))) + 2 * pad;
     if (y + h > M + H - 12) { doc.addPage(); head(); }
     if (n % 2) doc.rect(M, y, W, h).fill("#F4F6FA");
     let x = M;
     cells.forEach((c, i) => {
-      const problem = PRINT[i] === "Problems" && c;
-      doc.font(i === 0 ? "Helvetica-Bold" : "Helvetica").fontSize(size).fillColor(problem ? CLASH : INK).text(c, x + pad, y + pad, { width: widths[i] - 2 * pad });
+      doc.font(i === 0 ? "Helvetica-Bold" : "Helvetica").fontSize(size).fillColor(INK).text(c, x + pad, y + pad, { width: widths[i] - 2 * pad });
       x += widths[i];
     });
     doc.moveTo(M, y + h).lineTo(M + W, y + h).lineWidth(0.3).strokeColor(LINE).stroke();
@@ -223,7 +232,100 @@ export function toPdf(d: ExportDoc): Promise<Buffer> {
       doc.switchToPage(range.start + i);
       doc.page.margins.bottom = 0;   // the footer sits in the margin; without this pdfkit would start a new page for it
       doc.font("Helvetica").fontSize(7).fillColor(MUTED)
-        .text(`Ask Digi · Course scheduling  ·  Page ${i + 1} of ${range.count}`, M, 612 - M + 12, { width: W, align: "right", lineBreak: false });
+        .text(`Ask Digi · Scheduler  ·  Page ${i + 1} of ${range.count}`, M, 612 - M + 12, { width: W, align: "right", lineBreak: false });
+    }
+    doc.end();
+  });
+}
+
+/* ------------------------------------------------------------------ any table (Term data's Export, NU-112) */
+
+/** A plain table as it is on screen: its first row is the header. Made into Excel or PDF with the same logo and look as a timetable. */
+export type PlainTable = { title: string; subtitle: string; records: string[][] };
+
+/** Relative column widths from what is in them: wide for titles, narrow for days and times. */
+function weights(records: string[][]): number[] {
+  const [head = [], ...rows] = records;
+  return head.map((h, i) => {
+    const sample = rows.slice(0, 300).map((r) => (r[i] ?? "").length);
+    const typical = sample.length ? sample.sort((a, b) => a - b)[Math.floor(sample.length * 0.9)]! : 0;
+    return Math.min(Math.max(h.length, typical, 4), 34);
+  });
+}
+
+export async function plainXlsx(t: PlainTable): Promise<Buffer> {
+  const wb = new ExcelJS.Workbook();
+  wb.creator = "Ask Digi";
+  wb.created = new Date();
+  const ws = wb.addWorksheet("Term data", {
+    views: [{ state: "frozen", ySplit: 4 }],
+    pageSetup: { orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0 },
+  });
+  const img = logo();
+  const at = img ? 2 : 1;
+  const r1 = ws.getRow(1), r2 = ws.getRow(2);
+  r1.getCell(at).value = t.title; r1.getCell(at).font = { bold: true, size: 14 };
+  r2.getCell(at).value = t.subtitle; r2.getCell(at).font = { color: { argb: "FF5B6475" } };
+  if (img) {
+    r1.height = 26; r2.height = 22;
+    const id = wb.addImage({ buffer: img as unknown as ExcelJS.Buffer, extension: "png" });
+    ws.addImage(id, { tl: { col: 0.1, row: 0.1 }, ext: { width: Math.round(46 * LOGO_RATIO), height: 46 }, editAs: "oneCell" });
+  }
+  const [head = [], ...rows] = t.records;
+  const h = ws.getRow(4);
+  h.values = head;
+  h.font = { bold: true, color: { argb: "FFFFFFFF" } };
+  h.eachCell((c) => { c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF11204B" } }; c.alignment = { vertical: "middle" }; });
+  // numbers stay numbers so Excel can sum and sort them
+  for (const r of rows) ws.addRow(r.map((v) => (/^\d+$/.test(v) && v.length < 10 ? Number(v) : v)));
+  const w = weights(t.records);
+  head.forEach((_, i) => { ws.getColumn(i + 1).width = Math.max(w[i]! + 2, i === 0 && img ? 12 : 6); });
+  if (head.length) ws.autoFilter = { from: { row: 4, column: 1 }, to: { row: 4, column: head.length } };
+  return Buffer.from(await wb.xlsx.writeBuffer());
+}
+
+export function plainPdf(t: PlainTable): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const doc = new PDFDocument({ size: "LETTER", layout: "landscape", margin: M, bufferPages: true, info: { Title: t.title, Author: "Ask Digi" } });
+    const parts: Buffer[] = [];
+    doc.on("data", (c: Buffer) => parts.push(c));
+    doc.on("end", () => resolve(Buffer.concat(parts)));
+    doc.on("error", reject);
+    const [head = [], ...rows] = t.records;
+    const wt = weights(t.records), sum = wt.reduce((a, b) => a + b, 0) || 1, widths = wt.map((x) => (x / sum) * W);
+    const pad = 3, size = 7.5;
+    let y = 0;
+    const top = () => {
+      if (!pdfLogo.has(doc)) { const b = logo(); pdfLogo.set(doc, b ? openImage(doc, b) : null); }
+      const img = pdfLogo.get(doc);
+      const lh = 34, x = img ? M + lh * LOGO_RATIO + 10 : M;
+      if (img) doc.image(img as unknown as Buffer, M, M - 2, { height: lh });
+      doc.font("Helvetica-Bold").fontSize(15).fillColor(INK).text(t.title, x, M, { width: M + W - x, lineBreak: false });
+      doc.font("Helvetica").fontSize(8.5).fillColor(MUTED).text(t.subtitle, x, M + 20, { width: M + W - x, lineBreak: false });
+      y = M + 42;
+      doc.rect(M, y, W, 15).fill(HEAD);
+      let cx = M;
+      head.forEach((c, i) => { doc.font("Helvetica-Bold").fontSize(size).fillColor("#FFFFFF").text(c, cx + pad, y + 4.5, { width: widths[i]! - 2 * pad, lineBreak: false }); cx += widths[i]!; });
+      y += 15;
+    };
+    top();
+    if (!rows.length) doc.font("Helvetica").fontSize(9).fillColor(MUTED).text("Nothing matches these filters.", M, y + 8);
+    rows.forEach((r, n) => {
+      doc.font("Helvetica").fontSize(size);
+      const cells = head.map((_, i) => (r[i] ?? "").replace(/ \/ /g, "\n"));   // a class's several meetings, one a line
+      const h = Math.max(...cells.map((c, i) => doc.heightOfString(c || " ", { width: widths[i]! - 2 * pad }))) + 2 * pad;
+      if (y + h > M + H - 12) { doc.addPage(); top(); }
+      if (n % 2) doc.rect(M, y, W, h).fill("#F4F6FA");
+      let cx = M;
+      cells.forEach((c, i) => { doc.font("Helvetica").fontSize(size).fillColor(INK).text(c, cx + pad, y + pad, { width: widths[i]! - 2 * pad }); cx += widths[i]!; });
+      doc.moveTo(M, y + h).lineTo(M + W, y + h).lineWidth(0.3).strokeColor(LINE).stroke();
+      y += h;
+    });
+    const range = doc.bufferedPageRange();
+    for (let i = 0; i < range.count; i++) {
+      doc.switchToPage(range.start + i);
+      doc.page.margins.bottom = 0;
+      doc.font("Helvetica").fontSize(7).fillColor(MUTED).text(`Ask Digi · Scheduler  ·  Page ${i + 1} of ${range.count}`, M, 612 - M + 12, { width: W, align: "right", lineBreak: false });
     }
     doc.end();
   });

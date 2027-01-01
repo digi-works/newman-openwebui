@@ -21,32 +21,34 @@ export type SessionUser = {
   /** Permission codes from all their roles, or ["*"] when a role grants everything. Read from the database on every request. */
   permissions: string[];
   tenantId: string; mustChangePassword: boolean;
+  /** Shows the "Did you know?" bar: off when any of their roles has it turned off (NU-91). */
+  didYouKnow: boolean;
 };
 
 export const MOCK_USER: SessionUser = {
   id: "mock", name: "Newman User", email: "user@newmanu.edu", initials: "NU", role: "Admin", roles: ["Admin"], permissions: ["*"],
-  tenantId: "mock", mustChangePassword: false,
+  tenantId: "mock", mustChangePassword: false, didYouKnow: true,
 };
 
 export const can = (u: Pick<SessionUser, "permissions"> | null | undefined, code: PermissionCode) => !!u && hasPermission(u.permissions, code);
 
-export type Access = { roles: string[]; permissions: string[] };
+export type Access = { roles: string[]; permissions: string[]; didYouKnow: boolean };
 
 /** Roles and effective permissions for a user, inside an open tenant transaction. */
 export async function loadAccess(c: import("pg").PoolClient, userId: string): Promise<Access> {
   const { rows } = await c.query(
-    `select r.name, r.grants_all,
+    `select r.name, r.grants_all, r.show_did_you_know,
             coalesce(array_agg(rp.permission_code) filter (where rp.permission_code is not null), '{}') as perms
        from user_roles ur
        join roles r on r.id = ur.role_id
        left join role_permissions rp on rp.role_id = r.id
       where ur.user_id = $1
-      group by r.id, r.name, r.grants_all`,
+      group by r.id, r.name, r.grants_all, r.show_did_you_know`,
     [userId],
   );
   const roles = rows.map((r) => r.name as string).sort((a, b) => (a === "Admin" ? -1 : b === "Admin" ? 1 : a.localeCompare(b)));
   const permissions = rows.some((r) => r.grants_all) ? ["*"] : [...new Set(rows.flatMap((r) => r.perms as string[]))];
-  return { roles, permissions };
+  return { roles, permissions, didYouKnow: rows.every((r) => r.show_did_you_know !== false) };
 }
 
 /** For callers that only have ids (tool gateway): the user's roles and permissions, read live. */
@@ -115,7 +117,7 @@ export const getSessionUser = cache(async (): Promise<SessionUser | null> => {
       const access = await loadAccess(c, u.id);
       return {
         id: u.id, name: u.name, email: u.email, initials: initialsOf(u.name), role: access.roles[0] ?? "No role", roles: access.roles,
-        permissions: access.permissions, tenantId: tenant.id, mustChangePassword: u.must_change_password,
+        permissions: access.permissions, tenantId: tenant.id, mustChangePassword: u.must_change_password, didYouKnow: access.didYouKnow,
       };
     });
   } catch (e) {

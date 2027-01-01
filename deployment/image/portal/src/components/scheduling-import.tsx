@@ -66,7 +66,7 @@ export function ImportTermButton({ label = "Import term file", semesters = [], t
       <DialogTrigger render={<Button className="h-9" />}><Upload /> {label}</DialogTrigger>
       <DialogContent className="sm:max-w-xl">
         <DialogHeader>
-          <DialogTitle>Import a timetable</DialogTitle>
+          <DialogTitle>Import term file</DialogTitle>
           <DialogDescription>Pick the term, then add Newman&apos;s .xlsx section list for it. You see what it changes before anything is saved.</DialogDescription>
         </DialogHeader>
 

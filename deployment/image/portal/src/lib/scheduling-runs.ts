@@ -1,11 +1,13 @@
 import { campusTime } from "./campus-time";
 import type { Run } from "./course-scheduling";
+import { whoDid } from "./scheduling-activity";
 
 /** When a timetable was made, as the campus clock shows it: "Dec 4, 3:58 PM". */
 export const madeWhen = (iso: string) => campusTime(iso, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 
 /** Who made it, short: "aakashj@digiworks.ai" -> "aakashj" (the full address is shown on hover). */
-export const madeBy = (by: string | null) => (by && by.includes("@") ? by.split("@")[0] : by);
+/** Who made a timetable, short: a person by the name before @, the import and the automatic drafts as History words them. */
+export const madeBy = (by: string | null) => (!by ? null : by.includes("@") ? by.split("@")[0] : whoDid(by));
 
 /** Whether a timetable matches the picker's search: its name, who made it, or when. */
 export function matchesRun(r: Run, q: string) {

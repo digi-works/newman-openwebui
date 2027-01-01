@@ -74,6 +74,7 @@ export const API_METHODS: Record<string, string[]> = {
   "/api/scheduling/runs/[id]/export": ["GET", "POST"],
   "/api/scheduling/runs/[id]/fix": ["POST"],
   "/api/scheduling/runs/[id]/options": ["GET"],
+  "/api/scheduling/term/export": ["POST"],
   "/api/platform/workers/[id]/versions/[version]/request-review": ["POST"],
   "/api/platform/workers/[id]/versions/[version]/retire": ["POST"],
   "/api/platform/workers/[id]/versions/[version]/review": ["POST"],

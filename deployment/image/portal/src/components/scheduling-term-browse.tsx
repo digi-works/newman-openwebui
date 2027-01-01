@@ -2,15 +2,14 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { ChevronDown, ChevronLeft, ChevronRight, Search, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Search } from "lucide-react";
 import { SegmentedTabs } from "@/components/segmented-tabs";
+import { ClassesTable } from "@/components/scheduling-term-classes";
 import { Input } from "@/components/ui/input";
 import type { TermClass, TermInstructor, TermRoom } from "@/lib/course-scheduling";
-import { sectionName } from "@/lib/scheduling-issues";
 import {
-  ANY_KIND, type ClassFilter, classCounts, filterClasses, filterInstructors, filterKind, filterRooms, gaps, type InstructorFilter,
-  instructorCounts, type Kind, kindOptions, MODE, overLoad, pageList, ROOM_TYPE, roomTypeOptions, runsText, loadStatus, loadText } from "@/lib/term-data";
-import { DAY_NAME, time12 } from "@/lib/timetable";
+  filterInstructors, filterRooms, type InstructorFilter, instructorCounts, overLoad, pageList, ROOM_TYPE, roomTypeOptions, loadStatus, loadText,
+} from "@/lib/term-data";
 import { cn } from "@/lib/utils";
 
 export type Tab = "classes" | "rooms" | "instructors";
@@ -90,97 +89,6 @@ function Table({ head, children, total, paging }: { head: string[]; children: Re
         </table>
       </div>
       {total === 0 ? <p className="px-4 py-8 text-center text-sm text-muted-foreground">Nothing matches.</p> : <Pager total={total} {...paging} />}
-    </div>
-  );
-}
-
-const when = (c: TermClass) => c.days && c.start && c.end ? `${c.days.split("").map((d) => DAY_NAME[d]).join(" ")} ${time12(c.start)}–${time12(c.end)}` : null;
-
-/** A compact dropdown filter: "How  All ▾", with each choice's count. */
-function Pick1({ label, value, onChange, options }: { label: string; value: string; onChange: (v: string) => void; options: { value: string; label: string; n: number }[] }) {
-  return (
-    <label className={cn("relative inline-flex h-8 items-center gap-1.5 rounded-lg border bg-card pr-7 pl-3 text-xs transition hover:bg-muted", value && "border-indigo-300 bg-indigo-50 text-indigo-900 hover:bg-indigo-100 dark:border-indigo-700 dark:bg-indigo-950/50 dark:text-indigo-100")}>
-      <span className="text-muted-foreground">{label}</span>
-      <span className="font-medium">{value ? options.find((o) => o.value === value)?.label ?? value : "All"}</span>
-      <ChevronDown className="pointer-events-none absolute right-2 size-3.5 text-muted-foreground" />
-      <select aria-label={label} autoComplete="off" value={value} onChange={(e) => onChange(e.target.value)} className="absolute inset-0 cursor-pointer opacity-0">
-        <option value="">All</option>
-        {options.map((o) => <option key={o.value} value={o.value}>{o.label} ({o.n})</option>)}
-      </select>
-    </label>
-  );
-}
-
-function Classes({ rows, runId, focus }: { rows: TermClass[]; runId: number; focus?: "unassigned" }) {
-  const [f, setF] = useState<ClassFilter>("all");
-  const [q, setQ] = useState("");
-  const [kind, setKind] = useState<Kind>(ANY_KIND);
-  const [unassigned, setUnassigned] = useState(focus === "unassigned");
-  const paging = usePaging();
-  const { page, size, setPage } = paging;
-  const list = filterKind(filterClasses(rows, f, q), kind).filter((x) => !unassigned || (x.offered && !x.instructor));
-  const c = classCounts(rows);
-  const opts = kindOptions(rows.filter((x) => x.offered));
-  const setK = (k: Partial<Kind>) => { setKind({ ...kind, ...k }); setPage(0); };
-  const anyKind = kind.place || kind.part;
-  // one chip row like Instructors: all offered, how each is taught, and the ones no longer offered
-  const chip = unassigned ? "unassigned" : f === "dropped" ? "dropped" : kind.how || "all";
-  const onChip = (v: string) => {
-    setUnassigned(v === "unassigned");
-    if (v === "dropped") { setF("dropped"); setKind({ ...kind, how: "" }); }
-    else { setF("all"); setKind({ ...kind, how: v === "all" || v === "unassigned" ? "" : (v as Kind["how"]) }); }
-    setPage(0);
-  };
-  const noInstructor = rows.filter((x) => x.offered && !x.instructor).length;
-  return (
-    <div className="space-y-3">
-      <Bar q={q} setQ={(v) => { setQ(v); setPage(0); }} placeholder="Search section, title, room or instructor">
-        <div className="space-y-2">
-          <Chips value={chip} onChange={onChip} items={[
-            { value: "all", label: "All offered", n: c.all },
-            ...opts.how.map((o) => ({ value: o.value as string, label: o.label, n: o.n })),
-            ...(noInstructor ? [{ value: "unassigned", label: "Unassigned", n: noInstructor }] : []),
-            ...(c.dropped ? [{ value: "dropped", label: "No longer offered", n: c.dropped }] : []),
-          ]} />
-          <div className="flex flex-wrap items-center gap-2">
-            <Pick1 label="Room type" value={kind.place} onChange={(v) => setK({ place: v })} options={opts.place} />
-            <Pick1 label="Starts" value={kind.part} onChange={(v) => setK({ part: v })} options={opts.part} />
-            {anyKind && <button onClick={() => setK({ place: "", part: "" })} className="inline-flex h-8 items-center gap-1 rounded-lg px-2 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"><X className="size-3.5" /> Clear</button>}
-          </div>
-        </div>
-      </Bar>
-      <Table head={["Section", "When", "Room", "Instructor", "Enrolled", "Seat limit", "Room type", "How"]} total={list.length} paging={paging}>
-        {list.slice(page * size, (page + 1) * size).map((x) => {
-          const g = gaps(x);
-          return (
-            <tr key={x.id} className={cn(g.length > 0 && "bg-red-50/60 dark:bg-red-950/20", !x.offered && "opacity-60")}>
-              <td className="px-3 py-2">
-                <div className="font-mono font-medium">{sectionName(x.id)}</div>
-                <div className="max-w-64 truncate text-xs text-muted-foreground" title={x.title}>{x.title}</div>
-              </td>
-              <td className="whitespace-nowrap px-3 py-2">{when(x) ?? (g.includes("time") ? <Missing>No time</Missing> : <span className="text-muted-foreground">No set time</span>)}</td>
-              <td className="whitespace-nowrap px-3 py-2">
-                {x.room ? <Link className="hover:underline" href={`/scheduling/timetable?run=${runId}&view=room&key=${encodeURIComponent(x.room)}`}>{x.room}</Link>
-                  : g.includes("room") ? <Missing>No room</Missing> : <span className="text-muted-foreground">None needed</span>}
-              </td>
-              <td className="whitespace-nowrap px-3 py-2">
-                {x.instructor ? <Link className="hover:underline" href={`/scheduling/timetable?run=${runId}&view=instructor&key=${encodeURIComponent(x.instructor)}`}>{x.instructor}</Link>
-                  : x.offered ? <Missing>Staff TBD</Missing> : "—"}
-              </td>
-              <td className="whitespace-nowrap px-3 py-2 tabular-nums">{x.enrolled ?? "?"}</td>
-              <td className="whitespace-nowrap px-3 py-2 tabular-nums"><Val guess={x.seatsGuessed} title="Estimated: enrolment rounded up to 5">{x.seats}</Val></td>
-              <td className="whitespace-nowrap px-3 py-2">
-                {x.roomType ? <Val guess={x.roomTypeGuessed} title="Guessed from what is taught in its room">{ROOM_TYPE[x.roomType] ?? x.roomType}</Val> : <span className="text-muted-foreground">No room</span>}
-                {x.labOf && <div className="text-xs">Lab of <Val guess={x.labOfGuessed} title="Guessed from the catalog's corequisites">{sectionName(x.labOf)}</Val></div>}
-              </td>
-              <td className="whitespace-nowrap px-3 py-2 text-muted-foreground">
-                {MODE[x.mode] ?? x.mode}{runsText(x) && <div className="text-xs">{runsText(x)}</div>}
-                {!x.offered && <div className="text-xs">No longer offered</div>}
-              </td>
-            </tr>
-          );
-        })}
-      </Table>
     </div>
   );
 }
@@ -265,8 +173,8 @@ function Bar({ q, setQ, placeholder, children }: { q: string; setQ: (v: string) 
 }
 
 /** Term data's browse tabs: every class, room and instructor of the term, with what is missing and what is guessed marked. */
-export function TermBrowse({ tab, classes, rooms, instructors, runId, onTab, focus }: {
-  tab: Tab; classes: TermClass[]; rooms: TermRoom[]; instructors: TermInstructor[]; runId: number; onTab: (t: Tab) => void; focus?: "unassigned";
+export function TermBrowse({ tab, classes, rooms, instructors, runId, term, onTab, focus }: {
+  tab: Tab; classes: TermClass[]; rooms: TermRoom[]; instructors: TermInstructor[]; runId: number; term: string; onTab: (t: Tab) => void; focus?: "unassigned";
 }) {
   return (
     <section className="space-y-4">
@@ -275,7 +183,7 @@ export function TermBrowse({ tab, classes, rooms, instructors, runId, onTab, foc
         { value: "rooms", label: `Rooms (${rooms.length})` },
         { value: "instructors", label: `Instructors (${instructors.length})` },
       ]} />
-      {tab === "classes" && <Classes rows={classes} runId={runId} focus={focus} />}
+      {tab === "classes" && <ClassesTable rows={classes} runId={runId} term={term} focus={focus} />}
       {tab === "rooms" && <Rooms rows={rooms} runId={runId} />}
       {tab === "instructors" && <Instructors rows={instructors} runId={runId} />}
     </section>

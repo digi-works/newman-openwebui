@@ -28,7 +28,7 @@ export function SchedulingHistory({ items, state }: { items: Activity[]; state: 
   const [kind, setKind] = useState<ActivityKind | "">("");
   if (state !== "ok") {
     return <p className="rounded-xl border border-dashed p-10 text-center text-sm text-muted-foreground">
-      {state === "off" ? "Course scheduling isn't connected." : "Couldn't load the course scheduling history. Try again in a moment."}</p>;
+      {state === "off" ? "The Scheduler isn't connected." : "Couldn't load the Scheduler history. Try again in a moment."}</p>;
   }
   const s = q.trim().toLowerCase();
   const shown = items.filter((a) => (!kind || a.kind === kind) && (!s || `${a.title} ${a.detail} ${a.who} ${termName(a.term)}`.toLowerCase().includes(s)));
@@ -49,12 +49,12 @@ export function SchedulingHistory({ items, state }: { items: Activity[]; state: 
         </div>
         <div className="relative w-full sm:w-64">
           <Search className="absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input className="pl-8" placeholder="Search drafts, people, terms" aria-label="Search course scheduling history" value={q} onChange={(e) => setQ(e.target.value)} />
+          <Input className="pl-8" placeholder="Search drafts, people, terms" aria-label="Search Scheduler history" value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
       </div>
 
       {shown.length === 0 ? (
-        <div className="rounded-xl border border-dashed p-10 text-center text-sm text-muted-foreground">{q || kind ? "Nothing matches." : "Nothing done in course scheduling yet."}</div>
+        <div className="rounded-xl border border-dashed p-10 text-center text-sm text-muted-foreground">{q || kind ? "Nothing matches." : "Nothing done in the Scheduler yet."}</div>
       ) : ORDER.filter((g) => groups.has(g)).map((g) => (
         <section key={g} className="space-y-2">
           <h2 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{g}</h2>

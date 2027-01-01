@@ -33,8 +33,8 @@ export function Donut({ parts, total, label }: { parts: { label: string; n: numb
   const arcs = lens.map((len, i) => ({ i, len: Math.max(0, len - gap), offset: -lens.slice(0, i).reduce((a, b) => a + b, 0) }));
   const shown = on === null ? null : parts[on];
   return (
-    <div className="flex items-center gap-5">
-      <div className="relative size-36 shrink-0">
+    <div className="flex w-full min-w-0 items-center gap-4">
+      <div className="relative size-28 shrink-0 2xl:size-36">
         <svg viewBox="0 0 120 120" className="size-full -rotate-90">
           {arcs.map((a) => (
             <circle key={a.i} cx="60" cy="60" r={r} fill="none" strokeWidth={on === a.i ? 16 : 13} stroke={SERIES[a.i]}
@@ -54,8 +54,8 @@ export function Donut({ parts, total, label }: { parts: { label: string; n: numb
           <li key={p.label} onMouseEnter={() => setOn(i)} onMouseLeave={() => setOn(null)}
             className={cn("flex items-center gap-2 rounded-md px-1.5 py-0.5 transition", on === i && "bg-muted")}>
             <span className="size-2.5 shrink-0 rounded-full" style={{ background: SERIES[i] }} />
-            <span className="truncate">{p.label}</span>
-            <span className="ml-auto text-xs tabular-nums text-muted-foreground">{total ? Math.round((p.n / total) * 100) : 0}%</span>
+            <span className="min-w-0 leading-tight">{p.label}</span>
+            <span className="ml-auto shrink-0 pl-1 text-xs tabular-nums text-muted-foreground">{total ? Math.round((p.n / total) * 100) : 0}%</span>
           </li>
         ))}
       </ul>

@@ -44,7 +44,10 @@ export function exportRecords(rows: Meeting[], base: Base | null, ruleTitle: (ru
     const real = m.problems.filter((p) => p.basis === "real").map((p) => ruleTitle(p.rule));
     return [
       sectionName(m.id), m.course, m.title,
-      m.days ? m.days.split("").map((d) => DAY_NAME[d]).join(" ") : "", m.start ? time12(m.start) : "", m.end ? time12(m.end) : "",
+      // a class whose days meet at different times lists each ("Mon / Tue", "8:00am / 6:00pm"), NU-123
+      ...(m.meetings?.length
+        ? [m.meetings.map((x) => x.days.split("").map((d) => DAY_NAME[d] ?? d).join(" ")).join(" / "), m.meetings.map((x) => time12(x.start)).join(" / "), m.meetings.map((x) => time12(x.end)).join(" / ")]
+        : [m.days ? m.days.split("").map((d) => DAY_NAME[d]).join(" ") : "", m.start ? time12(m.start) : "", m.end ? time12(m.end) : ""]),
       m.room, m.instructor, m.enrolled, DELIVERY[m.mode] ?? m.mode,
       m.half === "first" ? "First 8 weeks" : m.half === "second" ? "Second 8 weeks" : "Whole term",
       isChanged, what, [...new Set(real)].join("; "),
@@ -141,7 +144,7 @@ export function runLabels(runs: { id: number; term: string; kind: string }[]): M
   for (const r of [...runs].sort((a, b) => a.id - b.id)) {
     const term = termName(r.term);
     if (r.kind === "rollover") {   // the new term's starting point, carried over from an earlier term (Plan next term)
-      out.set(r.id, { label: `Rollover (${term})`, number: null });
+      out.set(r.id, { label: `Original Rollover (${term})`, number: null });   // NU-118
       continue;
     }
     if (r.kind === "actual-timetable") {   // each import of the university's file is another original; the first keeps the plain name

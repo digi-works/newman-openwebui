@@ -75,11 +75,16 @@ export function layout(rows: Meeting[]): Block[] {
   const blocks = new Map<string, Block>();
   for (const r of rows) {
     if (!r.days || !r.start || !r.end) continue;
-    for (const day of r.days) {
-      const key = `${day}|${r.together && `${r.together}|${r.start}|${r.instructor}` || r.id}`;
-      const b = blocks.get(key);
-      if (b) b.members.push(r);
-      else blocks.set(key, { key, members: [r], day, start: minutes(r.start), end: minutes(r.end), lane: 0, lanes: 1 });
+    // a class whose days meet at different times is placed at each day's own time (NU-123), not at the first one on every day
+    const pats = r.meetings?.length ? r.meetings : [{ days: r.days, start: r.start, end: r.end }];
+    for (const p of pats) {
+      for (const day of p.days) {
+        if (!(DAYS as readonly string[]).includes(day)) continue;
+        const key = `${day}|${r.together && `${r.together}|${p.start}|${r.instructor}` || r.id}`;
+        const b = blocks.get(key);
+        if (b) b.members.push(r);
+        else blocks.set(key, { key, members: [r], day, start: minutes(p.start), end: minutes(p.end), lane: 0, lanes: 1 });
+      }
     }
   }
   const out: Block[] = [];
@@ -99,10 +104,11 @@ export function layout(rows: Meeting[]): Block[] {
   return out;
 }
 
-/** The hours the grid shows: 8 am to 6 pm at least, widened to fit every block, on whole hours. */
+/** The hours the grid shows: 7 am to 10 pm at least (Newman has early clinicals and evening classes, NU-120), widened to fit every block. */
+export const DAY_FROM = 7 * 60, DAY_TO = 22 * 60;
 export function hours(blocks: Block[]): [number, number] {
-  const lo = Math.min(8 * 60, ...blocks.map((b) => b.start));
-  const hi = Math.max(18 * 60, ...blocks.map((b) => b.end));
+  const lo = Math.min(DAY_FROM, ...blocks.map((b) => b.start));
+  const hi = Math.max(DAY_TO, ...blocks.map((b) => b.end));
   return [Math.floor(lo / 60) * 60, Math.ceil(hi / 60) * 60];
 }
 
@@ -139,3 +145,52 @@ export function sourceMeetings(days: string | null, begins: string | null, ends:
   if (new Set(list.map((x) => `${x.start}-${x.end}`)).size < 2) return null;
   return list.some((x) => x.days === at && x.start === start && x.end === end) ? list : null;
 }
+
+/* ---------- one week at a time (NU-119) ---------- */
+
+const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const at = (iso: string) => new Date(`${iso}T12:00:00Z`);
+const isoOf = (d: Date) => d.toISOString().slice(0, 10);
+const plus = (iso: string, n: number) => { const d = at(iso); d.setUTCDate(d.getUTCDate() + n); return isoOf(d); };
+const mondayOf = (iso: string) => plus(iso, -((at(iso).getUTCDay() + 6) % 7));
+const short = (iso: string) => { const d = at(iso); return `${MON[d.getUTCMonth()]} ${d.getUTCDate()}`; };
+
+export type Week = { n: number; monday: string; sunday: string; label: string };
+
+/** The term's weeks, Monday to Sunday, from the first class's first day to the last class's last day: "Week 1 · Aug 24 – Aug 30, 2026". */
+export function termWeeks(rows: Pick<Meeting, "firstDate" | "lastDate">[]): Week[] {
+  const first = rows.map((r) => r.firstDate).filter((x): x is string => !!x).sort()[0];
+  const last = rows.map((r) => r.lastDate).filter((x): x is string => !!x).sort().at(-1);
+  if (!first || !last) return [];
+  const out: Week[] = [];
+  for (let m = mondayOf(first), n = 1; m <= last && n <= 60; m = plus(m, 7), n++) {
+    const sun = plus(m, 6);
+    out.push({ n, monday: m, sunday: sun, label: `Week ${n} · ${short(m)} – ${short(sun)}, ${at(sun).getUTCFullYear()}` });
+  }
+  return out;
+}
+
+/** The date of a day letter in the week of `monday`. */
+export const dayDate = (monday: string, day: string) => plus(monday, Math.max(0, DAYS.indexOf(day as (typeof DAYS)[number])));
+export const dayLabel = (monday: string, day: string) => short(dayDate(monday, day));
+
+/**
+ * The classes that meet in one week, each keeping only the days it really meets that week: a class starting on a Wednesday has no
+ * Monday in its first week, and a second 8-week class doesn't appear in the first eight. A class without dates is in every week.
+ */
+export function inWeek(rows: Meeting[], monday: string): Meeting[] {
+  const keep = (r: Meeting, days: string) => days.split("").filter((d) => {
+    const iso = dayDate(monday, d);
+    return (!r.firstDate || iso >= r.firstDate) && (!r.lastDate || iso <= r.lastDate);
+  }).join("");
+  return rows.flatMap((r) => {
+    if (!r.days) return r.firstDate && r.lastDate && (r.lastDate < monday || r.firstDate > plus(monday, 6)) ? [] : [r];
+    const days = keep(r, r.days);
+    const meetings = r.meetings?.map((x) => ({ ...x, days: keep(r, x.days) })).filter((x) => x.days);
+    if (!days && !meetings?.length) return [];
+    return [{ ...r, days: days || meetings![0]!.days, meetings: r.meetings ? meetings ?? null : r.meetings }];
+  });
+}
+
+/** The week that holds `today`, if the term has it. */
+export const weekOf = (weeks: Week[], today: string) => weeks.find((w) => today >= w.monday && today <= w.sunday) ?? null;

@@ -2,15 +2,17 @@ import { redirect } from "next/navigation";
 import { SchedulingTermView } from "@/components/scheduling-term-view";
 import { schedulingEnabled, semesters, termData, termSummary } from "@/lib/course-scheduling";
 import { P } from "@/lib/permissions";
-import { chosenSemester } from "@/lib/scheduling-semester";
+import { campusDate } from "@/lib/campus-time";
+import { defaultTerm } from "@/lib/scheduling-terms";
 import { schedulerApiEnabled } from "@/lib/scheduler-api";
 import { can, requirePermission } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
-async function load(term: string | undefined) {
+async function load(asked: string | undefined) {
   try {
-    const [summary, sems] = await Promise.all([termSummary(term), semesters()]);
+    const sems = await semesters();
+    const summary = await termSummary(asked ?? defaultTerm(sems, campusDate()));
     if (!summary) return { state: "empty" as const, semesters: sems };
     return { state: "ok" as const, summary, semesters: sems, data: await termData(summary.term, summary.imports[0].runId) };
   } catch (e) {
@@ -25,7 +27,7 @@ export default async function SchedulingTermPage({ searchParams }: { searchParam
   if (!user) redirect("/");
   const q = await searchParams;
   const tab = q.tab === "rooms" || q.tab === "instructors" ? q.tab : "classes";
-  const data = schedulingEnabled() ? await load(q.term ?? await chosenSemester()) : { state: "off" as const };
+  const data = schedulingEnabled() ? await load(q.term) : { state: "off" as const };
   const canImport = can(user, P.schedulingManage) && schedulerApiEnabled();
   return <div className="p-4 md:p-8"><SchedulingTermView {...data} canImport={canImport} tab={tab} /></div>;
 }
