@@ -394,7 +394,20 @@ export type TermClass = {
   firstDate: string | null; lastDate: string | null;   // when the class runs, from the file (YYYY-MM-DD)
   days: string | null; start: string | null; end: string | null; needsTime: boolean; room: string | null; roomType: string | null;
   roomTypeGuessed: boolean; instructor: string | null; labOf: string | null; labOfGuessed: boolean; offered: boolean;
+  institute?: string | null;                                          // Newman's division code from the file (AS, ES, HP, SB, CS)
+  meetings?: { days: string; start: string; end: string }[] | null;   // when it meets at different times on different days (NU-101)
 };
+
+/**
+ * The file's own meetings for a class that meets at different times on different days ("M; T", "08:00; 18:00", "08:50; 21:00"), but
+ * only while the timetable still has it at one of those times: once the Scheduler moves it, the file's times no longer hold.
+ */
+export function fileMeetings(days: string | null, begins: string | null, ends: string | null, start: string | null): TermClass["meetings"] {
+  if (!days || !begins || !ends) return null;
+  const d = days.split(";").map((x) => x.trim()), b = begins.split(";").map((x) => x.trim().slice(0, 5)), e = ends.split(";").map((x) => x.trim().slice(0, 5));
+  if (d.length < 2 || d.length !== b.length || d.length !== e.length || d.some((x) => !x) || !start || !b.includes(start)) return null;
+  return d.map((x, i) => ({ days: x.replace(/\s+/g, ""), start: b[i]!, end: e[i]! }));
+}
 /** One room on Term data > Rooms: how big, what kind, and how much this term uses it. */
 export type TermRoom = {
   id: string; building: string; capacity: number; capacityGuessed: boolean; type: string; typeGuessed: boolean;
@@ -411,7 +424,7 @@ export async function termData(term: string, runId: number): Promise<{ classes: 
   const active = await offered("s");
   const [cls, rooms, fac] = await Promise.all([
     pool().query(
-      `select s.section_id, coalesce(src.course_title, s.course_id) as title, s.credits, s.enrolled, s.seat_cap, s.delivery_mode, s.subterm,
+      `select s.section_id, coalesce(src.course_title, s.course_id) as title, src.division, src.days as file_days, src.begin_times, src.end_times, s.credits, s.enrolled, s.seat_cap, s.delivery_mode, s.subterm,
               to_char(s.first_date, 'YYYY-MM-DD') as first_date, to_char(s.last_date, 'YYYY-MM-DD') as last_date,
               'seat_cap' = any(s.estimated) as seats_guessed, s.slot_kind is not null as needs_time,
               s.required_room_type, 'required_room_type' = any(s.estimated) as room_type_guessed,
@@ -453,6 +466,7 @@ export async function termData(term: string, runId: number): Promise<{ classes: 
       mode: r.delivery_mode, subterm: r.subterm, firstDate: r.first_date, lastDate: r.last_date, days: r.days, start: r.st, end: r.et, needsTime: r.needs_time, room: r.room_id,
       roomType: r.required_room_type, roomTypeGuessed: r.room_type_guessed, instructor: r.instructor,
       labOf: r.linked_section_id, labOfGuessed: r.lab_guessed, offered: r.offered,
+      institute: r.division || null, meetings: fileMeetings(r.file_days, r.begin_times, r.end_times, r.st),
     })),
     rooms: rooms.rows.map((r) => ({
       id: r.room_id, building: r.building_id, capacity: r.capacity, capacityGuessed: r.cap_guessed, type: r.room_type, typeGuessed: r.type_guessed,

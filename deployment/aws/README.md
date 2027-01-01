@@ -159,7 +159,21 @@ Run from the `deployment/aws` folder. `.env` and the data volumes are never touc
 4. If the update changed Digi's instructions (listed under **This update**), add the new lines by hand in Open WebUI > Workspace > Models > Digi > System prompt. `connect-owui.py` never changes the prompt of an existing Digi.
 5. Check: sign in, open **Settings > AI connection** (Open WebUI should show as connected), and ask Digi a question in **New chat**.
 
-### This update: Scheduler round 2 feedback, wording and layout (QA instance only)
+### This update: Term data table, sort, filter, views and export (QA instance only)
+- Portal image, Scheduler > Term data > Classes (NU-82 round 2, NU-99 to NU-112):
+  - Separate columns (Course, Number, Section, Title, Day, Start time, End time, Room, Instructor, Enrolled, Seat limit, Room type, Modality, Starts, Institute, Status); the default view shows Course, Number, Section, Day, Start time, End time, Room and Instructor.
+  - A class that meets at different times on different days stays on one row, a line per day.
+  - Click a header to sort, drag it to move the column; one **Filter** button for every column; **Columns** and **Views** (Default, Instructor, Room, and named views saved in the browser).
+  - Comma-separated search (e.g. `NSG 4053, Smith, EH120`), and **Export** of the filtered table as Excel, CSV, or PDF with the Newman logo (new route `POST /api/scheduling/term/export`, needs "See the Scheduler").
+- No database migration. Nothing to change in `.env`, `docker-compose.yml`, the Caddyfile, the tool modules or Digi's instructions; the scheduler and Strands images stay as they are. If the previous update is already in place, run:
+  ```bash
+  git pull
+  docker load -i ../image/digiworks-portal.tar.gz
+  docker compose --profile scheduler --profile strands up -d
+  ```
+  Check: sign in as an Admin, open **Scheduler > Term data > Classes**, search `HNRS 1004, ACCT 2113`, then **Export > PDF**.
+
+### Earlier update: Scheduler round 2 feedback, wording and layout (QA instance only)
 - Portal image, Scheduler section (NU-82 round 2):
   - Wording: "Course Scheduler" reads **Scheduler** (the AI page is **Scheduler chat**), "Issues" reads **Schedule Checks**, Instructor never Faculty, the Term data column "How" reads **Modality**, and no developer words on screen.
   - One button-style **Term** selector on Dashboard, Term data, Schedule Checks and Timetable; the term dropdown shows draft counts and **[Current Active Term]** / **[Current Planning Term]** from Newman's academic calendar. No breadcrumbs.

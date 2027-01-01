@@ -40,7 +40,7 @@ export function SchedulingTermView(props: Props) {
       actions={<>
         {/* the same term button as every page; picking here doesn't change the Dashboard's term (NU-95) */}
         {ok && <SemesterPicker semesters={ok.semesters} current={ok.summary.term} onChange={(id) => router.push(`/scheduling/term?term=${encodeURIComponent(id)}`)} />}
-        {ok && <Button variant="outline" className="h-9" render={<Link href={`/scheduling/issues?run=${ok.summary.imports[0]!.runId}`} />}><Wrench /> Open Schedule Checks</Button>}
+        {ok && <Button variant="outline" className="h-9" nativeButton={false} render={<Link href={`/scheduling/issues?run=${ok.summary.imports[0]!.runId}`} />}><Wrench /> Open Schedule Checks</Button>}
         {props.canImport && <ImportTermButton semesters={"semesters" in props ? props.semesters : []} term={ok?.summary.term} />}
       </>}
     />
@@ -92,7 +92,7 @@ export function SchedulingTermView(props: Props) {
 
       <div id="browse" className="scroll-mt-4">
         <Panel icon={Table2} title={t.term}>   {/* the term code, e.g. 2026FA (NU-96) */}
-          <TermBrowse key={focusKey} focus={focus} tab={tab} runId={latest.runId} {...ok.data} onTab={(v) => {
+          <TermBrowse key={focusKey} focus={focus} tab={tab} runId={latest.runId} term={t.term} {...ok.data} onTab={(v) => {
             setTab(v);
             window.history.replaceState(null, "", `/scheduling/term?${new URLSearchParams({ term: t.term, tab: v })}`);
           }} />
