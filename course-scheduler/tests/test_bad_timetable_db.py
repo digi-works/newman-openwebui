@@ -6,6 +6,8 @@ from scheduler import model
 from scheduler.checker import check
 from scheduler.demo import bad_timetable
 
+pytestmark = pytest.mark.needs_db
+
 
 @pytest.fixture(scope="module")
 def term():

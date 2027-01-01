@@ -46,6 +46,7 @@ def cur():
         conn.rollback()   # nothing a test does here is kept
 
 
+@pytest.mark.needs_db
 def test_a_dry_run_writes_nothing(cur):
     c, target = cur
     from scheduler.rollover import rollover
@@ -55,6 +56,7 @@ def test_a_dry_run_writes_nothing(cur):
     assert c.execute("select count(*) from course_scheduling.schedule_runs").fetchone()[0] == before
 
 
+@pytest.mark.needs_db
 def test_rolling_over_keeps_every_class_and_makes_a_first_draft(cur):
     pytest.importorskip("ortools")
     c, target = cur
@@ -71,6 +73,7 @@ def test_rolling_over_keeps_every_class_and_makes_a_first_draft(cur):
     assert new_fac == 0
 
 
+@pytest.mark.needs_db
 def test_a_term_that_already_has_a_timetable_is_refused(cur):
     c, _ = cur
     from scheduler.rollover import rollover
@@ -81,6 +84,7 @@ def test_a_term_that_already_has_a_timetable_is_refused(cur):
         rollover(c, 1, "2025FA")
 
 
+@pytest.mark.needs_db
 def test_a_draft_carries_every_class_even_ones_it_has_no_row_for(cur):
     """A solver draft stores no row for a class with no time, room or instructor; the rollover must still carry it."""
     c, target = cur
@@ -93,6 +97,7 @@ def test_a_draft_carries_every_class_even_ones_it_has_no_row_for(cur):
     assert two["sections"] == one["sections"]
 
 
+@pytest.mark.needs_db
 def test_a_rollover_changes_no_shared_room_or_instructor(cur):
     """Rooms and instructors serve every term: rolling a timetable over must not change their type, size, load or availability."""
     c, target = cur

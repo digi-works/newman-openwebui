@@ -26,14 +26,15 @@ sudo apt-get update && sudo apt-get install -y docker.io docker-compose-v2 pytho
 sudo usermod -aG docker $USER      # log out and back in
 ```
 
-## 2. Get the package and load the image
-On the server (the repository is private: sign in with a GitHub account that has access, using a personal access token as the password):
+## 2. Get the package and pull the image
+On the server, clone the repo, copy `.env`, sign in to GHCR, and pull the images named in `.env`:
 ```bash
-git clone https://github.com/digi-works/newman-openwebui.git && cd newman-openwebui/deployment
-docker load -i image/digiworks-portal.tar.gz        # prints: Loaded image: digiworks-portal:release
-cd aws && cp .env.example .env && chmod 600 .env
+git clone https://github.com/digi-works/newman-openwebui.git && cd newman-openwebui/deployment/aws
+cp .env.example .env && chmod 600 .env
+docker login ghcr.io
+docker compose pull
 ```
-(Using ECR instead: push the image, set `PORTAL_IMAGE` in `.env` to its URI and `aws ecr get-login-password | docker login ...`; skip `docker load`.)
+The image tarballs are no longer stored in git. CI publishes `ghcr.io/digi-works/digiworks-portal`, `course-scheduler` and `digiworks-strands`.
 
 ## 3. Fill in `.env`
 Open `.env` and set every value (comments explain each), including the Open WebUI ones: `OWUI_URL`, `OWUI_ADMIN_TOKEN` (an admin API key from Open WebUI > Settings > Account > API keys), `OWUI_ALLOWED_IP` and `OWUI_BASE_MODEL`. Step 4 will not start without them. Leave only the `OWUI_RUNTIME_*` lines empty; step 5 fills those in. The **Email** values are optional; leave them empty for now if you do not have them (see **Room booking emails and calendar invites**). Generate each secret with `openssl rand -base64 32` (one per line, all different). Keep a copy of **`DIGI_SECRET_KEY`** and the file somewhere safe that is not this server.
@@ -135,6 +136,23 @@ docker compose run --rm -v "$PWD/scripts:/import:ro" -e EMAIL=admin@example.edu 
 ```
 It prints `... now signs in with the password you set.` It also clears a "locked for 15 minutes" block, signs the account out everywhere and records the reset in the audit log. Leave out `PASSWORD` to set a random temporary one instead, which the person must change at first sign-in: it is written to the portal's data volume, read it with `docker compose run --rm portal sh -c 'cat /data/reset-password.txt && rm /data/reset-password.txt'`.
 
+## Images from GitHub Container Registry
+CI publishes the three images to GHCR. Git no longer stores the tarballs.
+
+- `ghcr.io/digi-works/digiworks-portal`
+- `ghcr.io/digi-works/course-scheduler`
+- `ghcr.io/digi-works/digiworks-strands`
+
+Set `PORTAL_IMAGE`, `SCHEDULER_IMAGE` and `STRANDS_IMAGE` in `.env` to the approved tag, then:
+
+```bash
+docker login ghcr.io
+docker compose pull
+docker compose up -d
+```
+
+Do not put SSH keys or `.env` secrets in GitHub. Deploy from Actions uses GitHub OIDC and SSM after `AWS_ROLE_ARN`, `AWS_REGION`, `EC2_INSTANCE_ID` and `DEPLOY_PATH` are set on the `qa`, `stage` or `prod` environment.
+
 ## Updating an existing deployment
 Run from the `deployment/aws` folder. `.env` and the data volumes are never touched; database migrations run by themselves when the portal starts.
 
@@ -142,9 +160,9 @@ Run from the `deployment/aws` folder. `.env` and the data volumes are never touc
    ```bash
    git pull
    ```
-2. Load the new portal image and restart with it (this also applies any change to `docker-compose.yml`):
+2. Pull the approved portal image and restart with it (this also applies any change to `docker-compose.yml`):
    ```bash
-   docker load -i ../image/digiworks-portal.tar.gz
+   docker compose pull
    docker compose up -d
    ```
    If the update changed `caddy/Caddyfile` (listed under **This update**), reload Caddy too; `up -d` does not notice a changed Caddyfile:
@@ -167,7 +185,7 @@ Run from the `deployment/aws` folder. `.env` and the data volumes are never touc
 - One database migration, `0022_did_you_know_per_role.sql` (adds `roles.show_did_you_know`, on for every role). The portal applies it by itself when it starts. Nothing to change in `.env`, `docker-compose.yml`, the Caddyfile, the tool modules or Digi's instructions; the scheduler and Strands images stay as they are. If the previous update is already in place, run:
   ```bash
   git pull
-  docker load -i ../image/digiworks-portal.tar.gz
+  docker compose pull
   docker compose --profile scheduler --profile strands up -d
   ```
   Check: sign in as an Admin, open **Scheduler > Timetable**, pick **Week 2**; click **New chat** and see both choices; open **Settings > Permissions > Admin** and see the **Show "Did you know?"** switch.
@@ -364,11 +382,10 @@ Run from the `deployment/aws` folder. `.env` and the data volumes are never touc
   > - When someone asks whether a specific room is free, call check_room_availability with the room, date, start and end time (ask for the end time if they did not give one). Never say a specific room is free or taken without it, and repeat its answer as it is.
 
 ## Building the portal image
-`../image/digiworks-portal.tar.gz` is built from `../image/portal` (the portal's source, Next.js). You only need this to change the portal; deploying uses the tarball. On a machine with Docker (the image is **arm64**, like the EC2 instance it runs on; build on an arm64 machine such as an Apple Silicon Mac or a Graviton instance):
+The portal image is built from `../image/portal`. CI publishes it to GHCR. For a local build:
 ```bash
 cd deployment/image/portal
 docker build -t digiworks-portal:release .
-docker save digiworks-portal:release | gzip > ../digiworks-portal.tar.gz
 ```
 The folders under `../image/patches` are the earlier fixes that were applied to the built image before the source was in the repo; they are all part of `portal` now and are kept only as a record.
 

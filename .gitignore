@@ -1,7 +1,12 @@
 # Python bytecode
 __pycache__/
 *.py[cod]
+.venv-ci/
 
 # Secrets
 .env
 !.env.example
+
+# Docker image tarballs belong in GHCR, not in git
+deployment/image/*.tar.gz
+deployment/image/*.tar.gz.part-*

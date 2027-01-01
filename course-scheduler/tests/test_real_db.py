@@ -5,6 +5,7 @@ from scheduler import model
 from scheduler.checker import check
 
 CS = "course_scheduling."
+pytestmark = pytest.mark.needs_db
 
 
 @pytest.fixture(scope="module")

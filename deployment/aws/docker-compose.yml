@@ -69,7 +69,7 @@ services:
     restart: unless-stopped
 
   # Course scheduler service (solver + checker). Off unless started with:  docker compose --profile scheduler up -d
-  # Needs its image loaded first:  cat ../image/course-scheduler.tar.gz.part-* | docker load
+  # Pull SCHEDULER_IMAGE from GHCR, or build course-scheduler:release locally.
   scheduler:
     image: "${SCHEDULER_IMAGE:-course-scheduler:release}"
     profiles: ["scheduler"]
@@ -79,7 +79,7 @@ services:
     restart: unless-stopped
 
   # Strands runtime (alternative to Open WebUI, switched in Settings > AI connection). Off unless started with:  docker compose --profile strands up -d
-  # Needs its image loaded first:  docker load -i ../image/strands-runtime.tar.gz
+  # Pull STRANDS_IMAGE from GHCR, or build digiworks-strands:release locally.
   strands:
     image: "${STRANDS_IMAGE:-digiworks-strands:release}"
     profiles: ["strands"]
