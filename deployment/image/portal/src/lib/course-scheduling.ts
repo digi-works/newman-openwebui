@@ -241,7 +241,9 @@ async function makeFile(src: ExportSource, format: ExportFormat, item: ExportIte
     title: src.label, scope,
     generated: `Exported ${campusTime(new Date())}${by ? ` by ${by}` : ""}`,
     records: exportRecords(rows, src.base, ruleTitle),
-    week: scope ? { days: DAYS.filter((d) => (d !== "S" && d !== "U") || blocks.some((b) => b.day === d)), blocks, lo, hi } : null,
+    week: scope ? { days: [...DAYS], blocks, lo, hi } : null,   // Monday to Sunday, as on the Timetable page (NU-120)
+    // the PDF is for reading: the room (or instructor, subject, group) as its title and the term, no exporter or draft name (NU-122)
+    print: { title: scopeName || "Timetable", subtitle: `${termName(src.term)}  ·  ${rows.length} section${rows.length === 1 ? "" : "s"}` },
   };
   const body = format === "xlsx" ? await toXlsx(doc) : format === "docx" ? await toDocx(doc) : await toPdf(doc);
   return { name, type: MIME[format], body };
@@ -317,7 +319,7 @@ async function exportSource(runId: number) {
   }
   const all = (await pool().query(`select run_id, term_id, solver_version from course_scheduling.schedule_runs where term_id = $1`, [run.term_id])).rows;
   const me = runLabels(all.map((r) => ({ id: Number(r.run_id), term: r.term_id, kind: r.solver_version }))).get(runId)!;
-  return { label: me.label, rows, groups, base };
+  return { label: me.label, term: run.term_id as string, rows, groups, base };
 }
 
 /** One import of the university's file for a term: an original timetable. */
@@ -398,16 +400,6 @@ export type TermClass = {
   meetings?: { days: string; start: string; end: string }[] | null;   // when it meets at different times on different days (NU-101)
 };
 
-/**
- * The file's own meetings for a class that meets at different times on different days ("M; T", "08:00; 18:00", "08:50; 21:00"), but
- * only while the timetable still has it at one of those times: once the Scheduler moves it, the file's times no longer hold.
- */
-export function fileMeetings(days: string | null, begins: string | null, ends: string | null, start: string | null): TermClass["meetings"] {
-  if (!days || !begins || !ends) return null;
-  const d = days.split(";").map((x) => x.trim()), b = begins.split(";").map((x) => x.trim().slice(0, 5)), e = ends.split(";").map((x) => x.trim().slice(0, 5));
-  if (d.length < 2 || d.length !== b.length || d.length !== e.length || d.some((x) => !x) || !start || !b.includes(start)) return null;
-  return d.map((x, i) => ({ days: x.replace(/\s+/g, ""), start: b[i]!, end: e[i]! }));
-}
 /** One room on Term data > Rooms: how big, what kind, and how much this term uses it. */
 export type TermRoom = {
   id: string; building: string; capacity: number; capacityGuessed: boolean; type: string; typeGuessed: boolean;
@@ -466,7 +458,7 @@ export async function termData(term: string, runId: number): Promise<{ classes: 
       mode: r.delivery_mode, subterm: r.subterm, firstDate: r.first_date, lastDate: r.last_date, days: r.days, start: r.st, end: r.et, needsTime: r.needs_time, room: r.room_id,
       roomType: r.required_room_type, roomTypeGuessed: r.room_type_guessed, instructor: r.instructor,
       labOf: r.linked_section_id, labOfGuessed: r.lab_guessed, offered: r.offered,
-      institute: r.division || null, meetings: fileMeetings(r.file_days, r.begin_times, r.end_times, r.st),
+      institute: r.division || null, meetings: sourceMeetings(r.file_days, r.begin_times, r.end_times, r.days, r.st, r.et),
     })),
     rooms: rooms.rows.map((r) => ({
       id: r.room_id, building: r.building_id, capacity: r.capacity, capacityGuessed: r.cap_guessed, type: r.room_type, typeGuessed: r.type_guessed,

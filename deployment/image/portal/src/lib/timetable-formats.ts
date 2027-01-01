@@ -20,6 +20,8 @@ export type ExportDoc = {
   generated: string;          // "Exported Dec 4, 2026, 4:30 PM by aakashj@digiworks.ai"
   records: Value[][];         // lined up with COLUMNS
   week: { days: string[]; blocks: Block[]; lo: number; hi: number } | null;   // only for one room, instructor, subject or group
+  /** The PDF's own header (NU-122): the room (instructor, subject, group) and the term, without the exporter or the draft's name. */
+  print?: { title: string; subtitle: string };
 };
 
 /**
@@ -38,10 +40,14 @@ const LOGO_RATIO = 221 / 152;
 const subtitle = (d: ExportDoc) => [d.scope ?? "Whole timetable", `${d.records.length} section${d.records.length === 1 ? "" : "s"}`, d.generated].join("  ·  ");
 const text = (v: Value) => (v == null ? "" : String(v));
 
-// Word and PDF have a page's width, so they show the columns a reader needs; Excel and CSV keep every column.
+// Word and PDF have a page's width, so they show the columns a reader needs; Excel and CSV keep every column. The PDF leaves out
+// Enrolled, Changed and Problems (NU-122): it is the timetable to read, not the draft to review.
 const PRINT = ["Section", "Title", "Days", "Start", "End", "Room", "Instructor", "Enrolled", "Changed", "Problems"] as const;
 const PRINT_AT = PRINT.map((c) => COLUMNS.indexOf(c));
 const PRINT_WEIGHT = [8, 20, 7, 6, 6, 9, 11, 5, 5, 14];   // relative column widths
+const PDF_COLS = ["Section", "Title", "Days", "Start", "End", "Room", "Instructor"] as const;
+const PDF_AT = PDF_COLS.map((c) => COLUMNS.indexOf(c));
+const PDF_WEIGHT = [9, 28, 10, 7, 7, 13, 16];
 
 /* ------------------------------------------------------------------ Excel */
 
@@ -140,10 +146,12 @@ function pageHeader(doc: PDFKit.PDFDocument, d: ExportDoc) {
   const img = pdfLogo.get(doc);
   const lh = 34, lw = img ? lh * LOGO_RATIO : 0, x = img ? M + lw + 10 : M;
   if (img) doc.image(img as unknown as Buffer, M, M - 2, { height: lh });
-  doc.font("Helvetica-Bold").fontSize(15).fillColor(INK).text(d.title, x, M, { width: M + W - x, lineBreak: false });
-  doc.font("Helvetica").fontSize(8.5).fillColor(MUTED).text(subtitle(d), x, M + 20, { width: M + W - x, lineBreak: false });
+  doc.font("Helvetica-Bold").fontSize(15).fillColor(INK).text(d.print?.title ?? d.title, x, M, { width: M + W - x, lineBreak: false });
+  doc.font("Helvetica").fontSize(8.5).fillColor(MUTED).text(d.print?.subtitle ?? subtitle(d), x, M + 20, { width: M + W - x, lineBreak: false });
   return M + 42;
 }
+
+const hm = (min: number) => time12(`${String(Math.floor(min / 60)).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`);
 
 /** The week, as on the Timetable page: a column per day, hours down the side, a box per class (side by side when they overlap). */
 function weekPage(doc: PDFKit.PDFDocument, d: ExportDoc, week: NonNullable<ExportDoc["week"]>) {
@@ -157,6 +165,7 @@ function weekPage(doc: PDFKit.PDFDocument, d: ExportDoc, week: NonNullable<Expor
   doc.moveTo(M + W, top + 14).lineTo(M + W, bottom).strokeColor(LINE).stroke();
   for (let t = week.lo; t <= week.hi; t += 60) {
     doc.moveTo(left, y(t)).lineTo(M + W, y(t)).strokeColor(LINE).dash(2, { space: 2 }).stroke().undash();
+    if (t === week.hi) break;   // the last line needs no label; it would sit on the note below
     const hh = `${String(Math.floor(t / 60)).padStart(2, "0")}:00`;
     doc.font("Helvetica").fontSize(7).fillColor(MUTED).text(time12(hh), M, y(t) - 3.5, { width: 38, align: "right", lineBreak: false });
   }
@@ -167,7 +176,8 @@ function weekPage(doc: PDFKit.PDFDocument, d: ExportDoc, week: NonNullable<Expor
     const clash = b.members.some(hasClash), m = b.members[0];
     doc.roundedRect(x, y0, w - 3, h, 2.5).lineWidth(clash ? 1.4 : 0.6).fillAndStroke(FILL, clash ? CLASH : "#AEB6C6");
     const names = b.members.map((s) => s.id.replace(/^\d{4}[A-Z]{2}-/, "").replace(/^([A-Z]+)(\d+)-?/, "$1 $2 ")).join(" / ");
-    const lines = [m.start && m.end ? `${time12(m.start)}–${time12(m.end)}` : "", m.instructor ?? "", m.room ?? ""].filter(Boolean).join("\n");
+    // this day's own time: a class can meet at different times on different days (NU-123)
+    const lines = [`${hm(b.start)}–${hm(b.end)}`, m.instructor ?? "", m.room ?? ""].filter(Boolean).join("\n");
     doc.font("Helvetica-Bold").fontSize(6.5).fillColor(INK).text(names, x + 3, y0 + 2.5, { width: w - 9, height: 8, lineBreak: false, ellipsis: true });
     if (h > 16) doc.font("Helvetica").fontSize(6).fillColor(MUTED).text(lines, x + 3, y0 + 11, { width: w - 9, height: h - 13, ellipsis: true });
   }
@@ -177,14 +187,14 @@ function weekPage(doc: PDFKit.PDFDocument, d: ExportDoc, week: NonNullable<Expor
 
 /** The sections as a table that runs over as many pages as it needs, its header repeated on each page. */
 function tablePages(doc: PDFKit.PDFDocument, d: ExportDoc, first: boolean) {
-  const total = PRINT_WEIGHT.reduce((a, b) => a + b, 0), widths = PRINT_WEIGHT.map((w) => (w / total) * W);
+  const total = PDF_WEIGHT.reduce((a, b) => a + b, 0), widths = PDF_WEIGHT.map((w) => (w / total) * W);
   const pad = 3, size = 7;
   let y = 0;
   const head = () => {
     y = pageHeader(doc, d);
     doc.rect(M, y, W, 15).fill(HEAD);
     let x = M;
-    PRINT.forEach((c, i) => { doc.font("Helvetica-Bold").fontSize(size).fillColor("#FFFFFF").text(c, x + pad, y + 4.5, { width: widths[i] - 2 * pad, lineBreak: false }); x += widths[i]; });
+    PDF_COLS.forEach((c, i) => { doc.font("Helvetica-Bold").fontSize(size).fillColor("#FFFFFF").text(c, x + pad, y + 4.5, { width: widths[i] - 2 * pad, lineBreak: false }); x += widths[i]; });
     y += 15;
   };
   if (!first) doc.addPage();
@@ -192,14 +202,13 @@ function tablePages(doc: PDFKit.PDFDocument, d: ExportDoc, first: boolean) {
   if (!d.records.length) { doc.font("Helvetica").fontSize(9).fillColor(MUTED).text("No sections in this view.", M, y + 8); return; }
   d.records.forEach((r, n) => {
     doc.font("Helvetica").fontSize(size);
-    const cells = PRINT_AT.map((at) => text(r[at]));
+    const cells = PDF_AT.map((at, i) => (i >= 2 && i <= 4 ? text(r[at]).replace(/ \/ /g, "\n") : text(r[at])));   // each day's time on its own line
     const h = Math.max(...cells.map((c, i) => doc.heightOfString(c || " ", { width: widths[i] - 2 * pad }))) + 2 * pad;
     if (y + h > M + H - 12) { doc.addPage(); head(); }
     if (n % 2) doc.rect(M, y, W, h).fill("#F4F6FA");
     let x = M;
     cells.forEach((c, i) => {
-      const problem = PRINT[i] === "Problems" && c;
-      doc.font(i === 0 ? "Helvetica-Bold" : "Helvetica").fontSize(size).fillColor(problem ? CLASH : INK).text(c, x + pad, y + pad, { width: widths[i] - 2 * pad });
+      doc.font(i === 0 ? "Helvetica-Bold" : "Helvetica").fontSize(size).fillColor(INK).text(c, x + pad, y + pad, { width: widths[i] - 2 * pad });
       x += widths[i];
     });
     doc.moveTo(M, y + h).lineTo(M + W, y + h).lineWidth(0.3).strokeColor(LINE).stroke();

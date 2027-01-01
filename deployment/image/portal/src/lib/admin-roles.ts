@@ -5,6 +5,8 @@ import type { SessionUser } from "./session";
 export type PermissionInfo = { code: string; module: string; action: string; label: string; description: string; enforced: boolean };
 export type RoleRow = {
   id: string; name: string; description: string; isSystem: boolean; grantsAll: boolean; userCount: number; permissions: string[];
+  /** The "Did you know?" bar is shown to people with this role (NU-91). */
+  didYouKnow: boolean;
 };
 type Failure = { error: string; status?: number };
 
@@ -18,7 +20,7 @@ export async function listCatalog(tenantId: string): Promise<PermissionInfo[]> {
 export async function listRoles(tenantId: string): Promise<RoleRow[]> {
   return withTenant(tenantId, async (c) => {
     const { rows } = await c.query(
-      `select r.id, r.name, r.description, r.is_system, r.grants_all,
+      `select r.id, r.name, r.description, r.is_system, r.grants_all, r.show_did_you_know,
               (select count(*)::int from user_roles ur where ur.role_id = r.id) as user_count,
               coalesce((select array_agg(rp.permission_code order by rp.permission_code) from role_permissions rp where rp.role_id = r.id), '{}') as perms
          from roles r
@@ -26,6 +28,7 @@ export async function listRoles(tenantId: string): Promise<RoleRow[]> {
     );
     return rows.map((r) => ({
       id: r.id, name: r.name, description: r.description, isSystem: r.is_system, grantsAll: r.grants_all, userCount: r.user_count, permissions: r.perms,
+      didYouKnow: r.show_did_you_know,
     }));
   });
 }
@@ -44,12 +47,21 @@ export async function createRole(admin: SessionUser, input: { name: string; desc
   });
 }
 
-/** Saves a role's description and permissions. The Admin role cannot be changed; built-in roles keep their names. */
-export async function saveRole(admin: SessionUser, id: string, input: { description?: string; permissions?: string[] }): Promise<Failure | { ok: true }> {
+/**
+ * Saves a role's description and permissions, or whether it sees the "Did you know?" bar. The Admin role's permissions cannot be
+ * changed, but the bar can be turned off for it too (NU-91); built-in roles keep their names.
+ */
+export async function saveRole(admin: SessionUser, id: string, input: { description?: string; permissions?: string[]; didYouKnow?: boolean }): Promise<Failure | { ok: true }> {
   if (!UUID.test(id)) return { error: "Unknown role.", status: 404 };
   return withTenant(admin.tenantId, async (c) => {
-    const role = (await c.query("select id, name, grants_all from roles where id = $1 for update", [id])).rows[0];
+    const role = (await c.query("select id, name, grants_all, show_did_you_know from roles where id = $1 for update", [id])).rows[0];
     if (!role) return { error: "Unknown role.", status: 404 };
+    if (typeof input.didYouKnow === "boolean" && input.didYouKnow !== role.show_did_you_know) {
+      if (role.grants_all && !admin.permissions.includes("*")) return { error: "Only an Admin can change the Admin role.", status: 403 };
+      await c.query("update roles set show_did_you_know = $2, updated_at = now() where id = $1", [id, input.didYouKnow]);
+      await auditEvent(c, { tenantId: admin.tenantId, userId: admin.id, action: "role.did_you_know", entityType: "role", entityId: id, metadata: { role: role.name, on: input.didYouKnow } });
+    }
+    if (input.permissions === undefined && input.description === undefined) return { ok: true as const };
     if (role.grants_all) return { error: "The Admin role always has every permission and cannot be edited.", status: 400 };
     if (input.permissions) {
       const wanted = [...new Set(input.permissions)];

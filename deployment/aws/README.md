@@ -159,7 +159,20 @@ Run from the `deployment/aws` folder. `.env` and the data volumes are never touc
 4. If the update changed Digi's instructions (listed under **This update**), add the new lines by hand in Open WebUI > Workspace > Models > Digi > System prompt. `connect-owui.py` never changes the prompt of an existing Digi.
 5. Check: sign in, open **Settings > AI connection** (Open WebUI should show as connected), and ask Digi a question in **New chat**.
 
-### This update: Term data table, sort, filter, views and export (QA instance only)
+### This update: Timetable weeks and exports, Scheduler chat sessions, Did you know per role (QA instance only)
+- Portal image (NU-82 round 2):
+  - **Timetable** (NU-119 to NU-123): Monday to Sunday always, 7am to 10pm with every hour labelled; a **Week** picker (whole term, or one week at a time with dates, so 8-week and partial-term classes show only in their weeks); a class that meets at different times on different days is drawn at each day's own time; **Export** offers PDF and Excel only, and the PDF is titled by the room, instructor, subject or group with the term under it, without the exporter, draft label, Enrolled, Changed or Problems.
+  - **Scheduler chat** (NU-125 to NU-127): keeps its place when you switch pages, refresh or lose the connection; sessions are listed under **Recent chats** (kept in the browser while the Scheduler chat is a preview); **New chat** asks Digi or Scheduler chat.
+  - **Did you know?** (NU-91): Settings > Permissions has a per-role switch, Admin included.
+- One database migration, `0022_did_you_know_per_role.sql` (adds `roles.show_did_you_know`, on for every role). The portal applies it by itself when it starts. Nothing to change in `.env`, `docker-compose.yml`, the Caddyfile, the tool modules or Digi's instructions; the scheduler and Strands images stay as they are. If the previous update is already in place, run:
+  ```bash
+  git pull
+  docker load -i ../image/digiworks-portal.tar.gz
+  docker compose --profile scheduler --profile strands up -d
+  ```
+  Check: sign in as an Admin, open **Scheduler > Timetable**, pick **Week 2**; click **New chat** and see both choices; open **Settings > Permissions > Admin** and see the **Show "Did you know?"** switch.
+
+### Earlier update: Term data table, sort, filter, views and export (QA instance only)
 - Portal image, Scheduler > Term data > Classes (NU-82 round 2, NU-99 to NU-112):
   - Separate columns (Course, Number, Section, Title, Day, Start time, End time, Room, Instructor, Enrolled, Seat limit, Room type, Modality, Starts, Institute, Status); the default view shows Course, Number, Section, Day, Start time, End time, Room and Instructor.
   - A class that meets at different times on different days stays on one row, a line per day.

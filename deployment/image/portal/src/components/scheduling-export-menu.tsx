@@ -13,9 +13,6 @@ import { cn } from "@/lib/utils";
 const FORMATS = [
   { format: "pdf", label: "PDF", hint: "to print or share" },
   { format: "xlsx", label: "Excel", hint: ".xlsx" },
-  { format: "docx", label: "Word", hint: ".docx" },
-  { format: "csv", label: "CSV", hint: "plain data" },
-  { format: "ics", label: "Calendar", hint: "Outlook, Google" },
 ] as const;
 type Format = (typeof FORMATS)[number]["format"];
 
@@ -53,7 +50,7 @@ function SelectAll({ all, some, onChange, label }: { all: boolean; some: boolean
 
 /**
  * Export: choose what (this view, the whole timetable, or several rooms, instructors, subjects or student groups) and which formats
- * (PDF, Excel, Word, CSV, Calendar; any or all). One file downloads as itself, several as one .zip.
+ * (PDF or Excel, or both; Word, CSV and Calendar were taken off the menu, NU-121). One file downloads as itself, several as one .zip.
  */
 export function ExportMenu({ runId, view, choice, choiceLabel, choices }: {
   runId: number; view: View; choice: string | null; choiceLabel: string | null; choices: (v: View) => Choice[];

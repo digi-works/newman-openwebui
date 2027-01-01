@@ -11,6 +11,7 @@ import {
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { createChat, useStore, visibleChats } from "@/lib/store";
+import { sessionTitle, useSchedulerSessions } from "@/lib/scheduler-sessions";
 import type { Brand } from "@/lib/brand";
 import { hasPermission, P } from "@/lib/permissions";
 import type { SessionUser } from "@/lib/session";
@@ -19,7 +20,13 @@ export function AppSidebar({ brand, user }: { brand: Brand; user: SessionUser })
   const pathname = usePathname();
   const router = useRouter();
   const { chats } = useStore();
-  const recent = visibleChats(chats).slice(0, 5);
+  const canSchedule = hasPermission(user.permissions, P.schedulingView);
+  const sessions = useSchedulerSessions(canSchedule ? user.id : "");
+  // Digi's chats and Scheduler chat sessions together, newest first (NU-126)
+  const recent = [
+    ...visibleChats(chats).map((c) => ({ key: c.id, href: `/chat/${c.id}`, title: c.title, at: c.updatedAt, scheduler: false })),
+    ...sessions.map((x) => ({ key: x.id, href: `/scheduling/assistant?session=${x.id}`, title: sessionTitle(x), at: x.updatedAt, scheduler: true })),
+  ].sort((a, b) => b.at - a.at).slice(0, 6);
   const inSettings = pathname.startsWith("/settings");
   const inScheduling = pathname.startsWith("/scheduling");
   const has = (code: Parameters<typeof hasPermission>[1]) => hasPermission(user.permissions, code);
@@ -116,14 +123,29 @@ export function AppSidebar({ brand, user }: { brand: Brand; user: SessionUser })
           <SidebarGroupLabel>Recent chats</SidebarGroupLabel>
           <SidebarMenu>
             <SidebarMenuItem>
-              <SidebarMenuButton onClick={async () => router.push(`/chat/${await createChat("digi")}`)}>
-                <Plus /> <span>New chat</span>
-              </SidebarMenuButton>
+              {canSchedule ? (
+                // two kinds of chat, so New chat asks which one (NU-127)
+                <DropdownMenu>
+                  <DropdownMenuTrigger render={<SidebarMenuButton />}><Plus /> <span>New chat</span></DropdownMenuTrigger>
+                  <DropdownMenuContent side="right" align="start" className="w-64">
+                    <DropdownMenuItem onClick={async () => router.push(`/chat/${await createChat("digi")}`)}>
+                      <MessageSquare /> <div><div>Digi</div><div className="text-xs text-muted-foreground">Questions, events and bookings</div></div>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => router.push("/scheduling/assistant?new=1")}>
+                      <Sparkles /> <div><div>Scheduler chat</div><div className="text-xs text-muted-foreground">Plan a term step by step</div></div>
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              ) : (
+                <SidebarMenuButton onClick={async () => router.push(`/chat/${await createChat("digi")}`)}>
+                  <Plus /> <span>New chat</span>
+                </SidebarMenuButton>
+              )}
             </SidebarMenuItem>
             {recent.map((c) => (
-              <SidebarMenuItem key={c.id}>
-                <SidebarMenuButton isActive={pathname === `/chat/${c.id}`} render={<Link href={`/chat/${c.id}`} />}>
-                  <MessageSquare /> <span className="truncate">{c.title}</span>
+              <SidebarMenuItem key={c.key}>
+                <SidebarMenuButton isActive={c.scheduler ? false : pathname === c.href} render={<Link href={c.href} />}>
+                  {c.scheduler ? <Sparkles /> : <MessageSquare />} <span className="truncate">{c.title}</span>
                 </SidebarMenuButton>
               </SidebarMenuItem>
             ))}
