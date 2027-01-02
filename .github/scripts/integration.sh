@@ -60,9 +60,13 @@ docker exec -e PGPASSWORD="$DIGI_PG_SUPERUSER_PASSWORD" "$PG" \
 docker exec -e PGPASSWORD="$DIGI_PG_SUPERUSER_PASSWORD" "$PG" \
   psql -U postgres -d course_scheduling -v ON_ERROR_STOP=1 -f /tmp/ci_term.sql
 
-docker build -t digiworks-portal:ci "$ROOT/deployment/image/portal"
-docker build -t course-scheduler:ci "$ROOT/course-scheduler"
-docker build -t digiworks-strands:ci "$ROOT/deployment/image/portal/strands-runtime"
+if [ "${CI_USE_PREBUILT:-0}" = "1" ]; then
+  bash "$ROOT/.github/scripts/load-images.sh"
+else
+  docker build -t digiworks-portal:ci "$ROOT/deployment/image/portal"
+  docker build -t course-scheduler:ci "$ROOT/course-scheduler"
+  docker build -t digiworks-strands:ci "$ROOT/deployment/image/portal/strands-runtime"
+fi
 
 docker run -d --name "$PORTAL" --network "$NET" \
   -e DIGI_ROLE=customer \

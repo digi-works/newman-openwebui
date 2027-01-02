@@ -71,7 +71,7 @@ python3 connect-owui.py
 docker compose up -d
 ```
 
-Pull requests run unit tests, synthetic integration checks, and publish `ghcr.io/digi-works/*` images. Image tarballs are no longer stored in git.
+Pull requests run Build, ES Lint, Unit Test, Integration test, and Publish. Images are built once and reused. Published names stay `ghcr.io/digi-works/*`. Image tarballs are no longer stored in git.
 
 ## Updating an existing deployment: in this order
 

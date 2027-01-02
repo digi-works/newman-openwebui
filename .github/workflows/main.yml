@@ -9,8 +9,65 @@ permissions:
   packages: write
 
 jobs:
-  publish:
+  build:
+    name: Build (${{ matrix.image }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: digiworks-portal
+            context: deployment/image/portal
+          - image: course-scheduler
+            context: course-scheduler
+          - image: digiworks-strands
+            context: deployment/image/portal/strands-runtime
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: meta
+        run: echo "tag=sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-qemu-action@v3
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build ${{ matrix.image }}
+        env:
+          PUSH_IMAGES: "1"
+        run: bash .github/scripts/build-image.sh "${{ matrix.image }}" "${{ matrix.context }}" "${{ steps.meta.outputs.tag }}"
+
+  eslint:
+    name: ES Lint
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: deployment/image/portal/package-lock.json
+
+      - name: Portal ES Lint
+        working-directory: deployment/image/portal
+        run: |
+          npm ci --no-audit --no-fund
+          npm run lint
+
+  unit:
+    name: Unit Test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
 
@@ -23,24 +80,74 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: course-scheduler/requirements-dev.txt
 
-      - name: Portal unit tests and lint
-        working-directory: deployment/image/portal
+      - name: Portal and scheduler unit tests
         run: |
-          npm ci --no-audit --no-fund
-          npm test
-          npm run lint
+          (
+            cd deployment/image/portal
+            npm ci --no-audit --no-fund
+            npm test
+          ) &
+          portal_pid=$!
+          (
+            cd course-scheduler
+            python -m pip install -r requirements-dev.txt
+            python -m pytest -q tests -m "not needs_db"
+          ) &
+          scheduler_pid=$!
+          portal_status=0
+          scheduler_status=0
+          wait "$portal_pid" || portal_status=$?
+          wait "$scheduler_pid" || scheduler_status=$?
+          if [ "$portal_status" -ne 0 ] || [ "$scheduler_status" -ne 0 ]; then
+            echo "Unit tests failed: portal=${portal_status} scheduler=${scheduler_status}" >&2
+            exit 1
+          fi
 
-      - name: Scheduler unit tests
-        working-directory: course-scheduler
+  integration:
+    name: Integration test
+    needs: [build, eslint, unit]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: deployment/image/portal/package-lock.json
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: course-scheduler/requirements-dev.txt
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Run synthetic integration checks
+        env:
+          CI_USE_PREBUILT: "1"
         run: |
-          python -m pip install -r requirements-dev.txt
-          python -m pytest -q tests -m "not needs_db"
+          short="${GITHUB_SHA::7}"
+          export CI_IMAGE_TAG="sha-${short}"
+          bash .github/scripts/integration.sh
 
-      - name: Synthetic integration checks
-        run: bash .github/scripts/integration.sh
-
-      - uses: docker/setup-qemu-action@v3
+  publish:
+    name: Publish
+    needs: [build, integration]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
 
       - uses: docker/setup-buildx-action@v3
 
@@ -50,18 +157,5 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Publish main images
-        run: |
-          short="${GITHUB_SHA::7}"
-          docker buildx build --push --platform linux/amd64,linux/arm64 \
-            -t "ghcr.io/digi-works/digiworks-portal:sha-${short}" \
-            -t "ghcr.io/digi-works/digiworks-portal:main" \
-            deployment/image/portal
-          docker buildx build --push --platform linux/amd64,linux/arm64 \
-            -t "ghcr.io/digi-works/course-scheduler:sha-${short}" \
-            -t "ghcr.io/digi-works/course-scheduler:main" \
-            course-scheduler
-          docker buildx build --push --platform linux/amd64,linux/arm64 \
-            -t "ghcr.io/digi-works/digiworks-strands:sha-${short}" \
-            -t "ghcr.io/digi-works/digiworks-strands:main" \
-            deployment/image/portal/strands-runtime
+      - name: Retag the built images as main
+        run: bash .github/scripts/retag.sh "sha-${GITHUB_SHA::7}" main

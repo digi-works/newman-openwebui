@@ -12,7 +12,62 @@ permissions:
   contents: read
 
 jobs:
-  unit:
+  build:
+    name: Build (${{ matrix.image }})
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: digiworks-portal
+            context: deployment/image/portal
+          - image: course-scheduler
+            context: course-scheduler
+          - image: digiworks-strands
+            context: deployment/image/portal/strands-runtime
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: meta
+        run: |
+          short="${GITHUB_SHA::7}"
+          echo "tag=build-${{ github.event.pull_request.number }}-${short}" >> "$GITHUB_OUTPUT"
+          if [ "${{ github.event.pull_request.head.repo.full_name }}" = "${{ github.repository }}" ]; then
+            echo "pushed=1" >> "$GITHUB_OUTPUT"
+          else
+            echo "pushed=0" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: docker/setup-qemu-action@v3
+        if: steps.meta.outputs.pushed == '1'
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        if: steps.meta.outputs.pushed == '1'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build ${{ matrix.image }}
+        env:
+          PUSH_IMAGES: ${{ steps.meta.outputs.pushed }}
+        run: bash .github/scripts/build-image.sh "${{ matrix.image }}" "${{ matrix.context }}" "${{ steps.meta.outputs.tag }}"
+
+      - uses: actions/upload-artifact@v4
+        if: steps.meta.outputs.pushed != '1'
+        with:
+          name: image-${{ matrix.image }}
+          path: /tmp/ci-images/${{ matrix.image }}.tar
+          if-no-files-found: error
+          retention-days: 1
+
+  eslint:
+    name: ES Lint
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -23,25 +78,14 @@ jobs:
           cache: npm
           cache-dependency-path: deployment/image/portal/package-lock.json
 
-      - name: Portal unit tests and lint
+      - name: Portal ES Lint
         working-directory: deployment/image/portal
         run: |
           npm ci --no-audit --no-fund
-          npm test
           npm run lint
 
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Scheduler unit tests
-        working-directory: course-scheduler
-        run: |
-          python -m pip install -r requirements-dev.txt
-          python -m pytest -q tests -m "not needs_db"
-
-  integration:
-    needs: unit
+  unit:
+    name: Unit Test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -55,12 +99,87 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: course-scheduler/requirements-dev.txt
 
-      - name: Build images and run synthetic integration checks
+      - name: Portal and scheduler unit tests
+        run: |
+          (
+            cd deployment/image/portal
+            npm ci --no-audit --no-fund
+            npm test
+          ) &
+          portal_pid=$!
+          (
+            cd course-scheduler
+            python -m pip install -r requirements-dev.txt
+            python -m pytest -q tests -m "not needs_db"
+          ) &
+          scheduler_pid=$!
+          portal_status=0
+          scheduler_status=0
+          wait "$portal_pid" || portal_status=$?
+          wait "$scheduler_pid" || scheduler_status=$?
+          if [ "$portal_status" -ne 0 ] || [ "$scheduler_status" -ne 0 ]; then
+            echo "Unit tests failed: portal=${portal_status} scheduler=${scheduler_status}" >&2
+            exit 1
+          fi
+
+  integration:
+    name: Integration test
+    needs: [build, eslint, unit]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: deployment/image/portal/package-lock.json
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: course-scheduler/requirements-dev.txt
+
+      - id: meta
+        run: |
+          short="${GITHUB_SHA::7}"
+          echo "tag=build-${{ github.event.pull_request.number }}-${short}" >> "$GITHUB_OUTPUT"
+          if [ "${{ github.event.pull_request.head.repo.full_name }}" = "${{ github.repository }}" ]; then
+            echo "pushed=1" >> "$GITHUB_OUTPUT"
+          else
+            echo "pushed=0" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: docker/login-action@v3
+        if: steps.meta.outputs.pushed == '1'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: actions/download-artifact@v4
+        if: steps.meta.outputs.pushed != '1'
+        with:
+          pattern: image-*
+          path: /tmp/ci-images
+          merge-multiple: true
+
+      - name: Run synthetic integration checks
+        env:
+          CI_USE_PREBUILT: "1"
+          CI_IMAGE_TAG: ${{ steps.meta.outputs.pushed == '1' && steps.meta.outputs.tag || '' }}
         run: bash .github/scripts/integration.sh
 
   publish:
-    needs: integration
+    name: Publish
+    needs: [build, integration]
     if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     permissions:
@@ -68,8 +187,6 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@v4
-
-      - uses: docker/setup-qemu-action@v3
 
       - uses: docker/setup-buildx-action@v3
 
@@ -79,22 +196,15 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Publish multi-arch images
+      - name: Retag the built images for this pull request
         run: |
           short="${GITHUB_SHA::7}"
-          tag="pr-${{ github.event.pull_request.number }}-${short}"
-          docker buildx build --push --platform linux/amd64,linux/arm64 \
-            -t "ghcr.io/digi-works/digiworks-portal:${tag}" \
-            deployment/image/portal
-          docker buildx build --push --platform linux/amd64,linux/arm64 \
-            -t "ghcr.io/digi-works/course-scheduler:${tag}" \
-            course-scheduler
-          docker buildx build --push --platform linux/amd64,linux/arm64 \
-            -t "ghcr.io/digi-works/digiworks-strands:${tag}" \
-            deployment/image/portal/strands-runtime
-          echo "TAG=${tag}" >> "$GITHUB_ENV"
+          dest="pr-${{ github.event.pull_request.number }}-${short}"
+          bash .github/scripts/retag.sh "build-${{ github.event.pull_request.number }}-${short}" "$dest"
+          echo "TAG=${dest}" >> "$GITHUB_ENV"
 
   promote-qa:
+    name: Promote QA
     needs: publish
     if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
