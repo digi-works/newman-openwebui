@@ -1,6 +1,6 @@
 # The course scheduler service (service/app.py): solver and checker for the portal. Build from course-scheduler/:
 #   docker build -t course-scheduler:release .
-#   docker save course-scheduler:release | gzip > ../deployment/image/course-scheduler.tar.gz
+# CI publishes the same image to ghcr.io/digi-works/course-scheduler.
 FROM python:3.12-slim
 WORKDIR /app
 COPY requirements.txt requirements-service.txt ./

@@ -19,8 +19,7 @@ The full guide, with every value explained and a troubleshooting table, is [depl
 
 | Path | What it is |
 |---|---|
-| `deployment/image/digiworks-portal.tar.gz` | The Digi portal Docker image (arm64). The server loads it with `docker load`. |
-| `deployment/image/portal/` | The portal's source code, which the image is built from. Only needed to change the portal ([Building the portal image](deployment/aws/README.md#building-the-portal-image)). |
+| `deployment/image/portal/` | The portal's source code. CI builds this and publishes `ghcr.io/digi-works/digiworks-portal`. |
 | `deployment/aws/docker-compose.yml` | Runs the portal, Postgres and Caddy |
 | `deployment/aws/.env.example` | Every setting the server needs; copied to `.env` and filled in |
 | `deployment/aws/caddy/Caddyfile` | HTTPS, security headers, and the allow-list for Open WebUI's tool calls |
@@ -37,7 +36,7 @@ Run everything on the server, from `deployment/aws` unless a step says otherwise
 |---|---|---|---|
 | 0 | **Get what you need** | One EC2 instance (Ubuntu 24.04, t3.medium, 30 GB disk) with an Elastic IP; ports 80 and 443 open, 22 from your IP only; a DNS name pointing at the Elastic IP; the Open WebUI URL, an admin API key, its public IP and a working model | [Section 0](deployment/aws/README.md#0-what-you-need) |
 | 1 | **Prepare the server** (once) | Install Docker, Docker Compose, Python 3 and git | [Section 1](deployment/aws/README.md#1-prepare-the-server-once) |
-| 2 | **Get the package and load the image** | `git clone`, `docker load -i image/digiworks-portal.tar.gz`, copy `.env.example` to `.env` | [Section 2](deployment/aws/README.md#2-get-the-package-and-load-the-image) |
+| 2 | **Get the package and pull the image** | `git clone`, `docker login ghcr.io`, copy `.env.example` to `.env`, `docker compose pull` | [Section 2](deployment/aws/README.md#2-get-the-package-and-pull-the-image) |
 | 3 | **Fill in `.env`** | Every value, including the Open WebUI ones. Leave only `OWUI_RUNTIME_*` empty. Generate each secret with `openssl rand -base64 32` and keep a copy of `.env` off the server. | [Section 3](deployment/aws/README.md#3-fill-in-env) |
 | 4 | **Start Digi and create the first Admin** | `docker compose up -d`, run `bootstrap-tenant.mjs`, read the temporary password, sign in and change it | [Section 4](deployment/aws/README.md#4-start-digi-and-create-the-first-admin) |
 | 5 | **Connect Open WebUI** | `python3 connect-owui.py`, then `docker compose up -d` again. Check **Settings > AI connection** shows Open WebUI healthy with 3 accounts. | [Section 5](deployment/aws/README.md#5-connect-to-the-new-open-webui) |
@@ -53,10 +52,11 @@ The commands for steps 1 to 5, in order:
 sudo apt-get update && sudo apt-get install -y docker.io docker-compose-v2 python3 git
 sudo usermod -aG docker $USER
 
-# 2. get the package and load the image
-git clone https://github.com/digi-works/newman-openwebui.git && cd newman-openwebui/deployment
-docker load -i image/digiworks-portal.tar.gz
-cd aws && cp .env.example .env && chmod 600 .env
+# 2. get the package and pull the image
+git clone https://github.com/digi-works/newman-openwebui.git && cd newman-openwebui/deployment/aws
+cp .env.example .env && chmod 600 .env
+docker login ghcr.io
+docker compose pull
 
 # 3. fill in .env (see the guide), then:
 
@@ -71,12 +71,14 @@ python3 connect-owui.py
 docker compose up -d
 ```
 
+Pull requests run Build, ES Lint, Unit Test, Integration test, and Publish. Images are built once and reused. Published names stay `ghcr.io/digi-works/*`. Image tarballs are no longer stored in git.
+
 ## Updating an existing deployment: in this order
 
 Run from `deployment/aws`. `.env` and the data are never touched, and database changes run by themselves when the portal starts.
 
 1. **Get the new version:** `git pull`
-2. **Load the new image and restart:** `docker load -i ../image/digiworks-portal.tar.gz`, then `docker compose up -d`. If the update changed `caddy/Caddyfile`, also reload Caddy.
+2. **Pull the approved image and restart:** set the GHCR tags in `.env`, `docker compose pull`, then `docker compose up -d`. If the update changed `caddy/Caddyfile`, also reload Caddy.
 3. **Update Digi's tools in Open WebUI**, only the ones the update lists: `python3 connect-owui.py --update <tool names>`. Do not use `--reset` for an update.
 4. **Update Digi's instructions**, if the update lists new lines: paste them in Open WebUI > Workspace > Models > Digi > System prompt.
 5. **Check:** sign in, confirm **Settings > AI connection** shows Open WebUI connected, and ask Digi a question in **New chat**.

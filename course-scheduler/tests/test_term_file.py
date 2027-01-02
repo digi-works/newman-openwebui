@@ -64,6 +64,7 @@ def edited(drop_last: int, move_first_timed_to: str | None):
     return buf.getvalue(), ["2026FA-" + s[0] + s[1] + "-" + s[2] for s in dropped], moved is not None
 
 
+@pytest.mark.needs_db
 def test_the_same_file_again_changes_nothing(cur):
     from scheduler.term_file import build, preview
     data, notes = build(cur, FILE.read_bytes(), FILE.name)
@@ -72,6 +73,7 @@ def test_the_same_file_again_changes_nothing(cur):
     assert p["added"] == [] and p["removed"] == [] and p["changed"] == []
 
 
+@pytest.mark.needs_db
 def test_a_newer_file_is_a_new_original_and_older_timetables_still_check(cur):
     from scheduler.checker import check
     from scheduler.model import load_run, load_term

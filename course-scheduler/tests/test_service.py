@@ -8,6 +8,7 @@ fastapi = pytest.importorskip("fastapi")
 from fastapi.testclient import TestClient   # noqa: E402
 
 KEY = "test-key"
+pytestmark = pytest.mark.needs_db
 
 
 @pytest.fixture(scope="module")

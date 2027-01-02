@@ -15,15 +15,13 @@ Run everything from the `deployment/aws` folder. `.env` and the data volumes are
 - **`docker-compose.yml`**: adds the `strands` service (only starts with `--profile strands`) and passes `STRANDS_RUNTIME_KEY` to the portal. The `scheduler` service was already there (`--profile scheduler`).
 
 ## Steps
-1. Get the update and load the three images:
+1. Get the update and pull the three images:
    ```bash
    git pull
-   docker load -i ../image/digiworks-portal.tar.gz
-   cat ../image/course-scheduler.tar.gz.part-* | docker load
-   docker load -i ../image/strands-runtime.tar.gz
-   docker image ls | grep -E "digiworks-portal|course-scheduler|digiworks-strands"   # all three, tag "release"
+   docker login ghcr.io
+   docker compose pull
+   docker image ls | grep -E "digiworks-portal|course-scheduler|digiworks-strands"
    ```
-   The scheduler image is in two parts (`part-aa`, `part-ab`) because GitHub refuses files over 100 MB; the `cat` joins them.
 2. Make two keys (each one long random value; they never leave this server, nobody needs to send them to you):
    ```bash
    openssl rand -hex 32   # for SCHEDULER_API_KEY
@@ -51,4 +49,4 @@ Run everything from the `deployment/aws` folder. `.env` and the data volumes are
 
 ## Roll back
 - Strands only: switch back to Open WebUI in Settings > AI connection. To stop the service as well: `docker compose stop strands`.
-- Everything: `git checkout` the previous commit, `docker load -i ../image/digiworks-portal.tar.gz`, `docker compose up -d`.
+- Everything: set the previous GHCR tag in `.env`, `docker compose pull`, `docker compose up -d`.
