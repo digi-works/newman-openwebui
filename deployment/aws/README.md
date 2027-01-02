@@ -159,18 +159,67 @@ Run from the `deployment/aws` folder. `.env` and the data volumes are never touc
 4. If the update changed Digi's instructions (listed under **This update**), add the new lines by hand in Open WebUI > Workspace > Models > Digi > System prompt. `connect-owui.py` never changes the prompt of an existing Digi.
 5. Check: sign in, open **Settings > AI connection** (Open WebUI should show as connected), and ask Digi a question in **New chat**.
 
-### This update: Timetable weeks and exports, Scheduler chat sessions, Did you know per role (QA instance only)
-- Portal image (NU-82 round 2):
-  - **Timetable** (NU-119 to NU-123): Monday to Sunday always, 7am to 10pm with every hour labelled; a **Week** picker (whole term, or one week at a time with dates, so 8-week and partial-term classes show only in their weeks); a class that meets at different times on different days is drawn at each day's own time; **Export** offers PDF and Excel only, and the PDF is titled by the room, instructor, subject or group with the term under it, without the exporter, draft label, Enrolled, Changed or Problems.
-  - **Scheduler chat** (NU-125 to NU-127): keeps its place when you switch pages, refresh or lose the connection; sessions are listed under **Recent chats** (kept in the browser while the Scheduler chat is a preview); **New chat** asks Digi or Scheduler chat.
-  - **Did you know?** (NU-91): Settings > Permissions has a per-role switch, Admin included.
-- One database migration, `0022_did_you_know_per_role.sql` (adds `roles.show_did_you_know`, on for every role). The portal applies it by itself when it starts. Nothing to change in `.env`, `docker-compose.yml`, the Caddyfile, the tool modules or Digi's instructions; the scheduler and Strands images stay as they are. If the previous update is already in place, run:
-  ```bash
-  git pull
-  docker load -i ../image/digiworks-portal.tar.gz
-  docker compose --profile scheduler --profile strands up -d
-  ```
-  Check: sign in as an Admin, open **Scheduler > Timetable**, pick **Week 2**; click **New chat** and see both choices; open **Settings > Permissions > Admin** and see the **Show "Did you know?"** switch.
+### This update: Scheduler round 2, PR #16 (QA instance only)
+This update has three parts, all in one portal image: the Timetable, Scheduler chat and "Did you know?" changes (below), the **Term data table** and the **Scheduler round 2 wording and layout** (the two "Earlier update" sections after this one). One deploy covers all three; the server only needs to be on the update before it (PR #15, the course scheduling Dashboard).
+
+What changes on the server:
+- **Portal image only** (`deployment/image/digiworks-portal.tar.gz`). The scheduler, Strands, Postgres and Caddy images stay as they are.
+- **Two database migrations**, applied by the portal by itself when it starts (nothing to run by hand):
+  - `0021_scheduler_names.sql`: renames permission text to "See the Scheduler". Roles and grants don't change.
+  - `0022_did_you_know_per_role.sql`: adds `roles.show_did_you_know`, on for every role.
+  - Both are additive, so the previous portal image still works with them if you roll back.
+- **No change** to `.env`, `docker-compose.yml`, the Caddyfile, Digi's tool modules (no `connect-owui.py`) or Digi's instructions.
+
+What's new (Portal image, NU-82 round 2):
+- **Timetable** (NU-119 to NU-123):
+  - Monday to Sunday always, 7am to 10pm with every hour labelled.
+  - A **Week** picker: the whole term, or one week at a time with dates, so 8-week and partial-term classes show only in their weeks.
+  - A class that meets at different times on different days is drawn at each day's own time.
+  - **Export** offers PDF and Excel only. The PDF is titled by the room, instructor, subject or group, with the term under it, and without the exporter, the draft label, or the Enrolled, Changed and Problems columns.
+- **Scheduler chat** (NU-125 to NU-127):
+  - Keeps its place when you switch pages, refresh or lose the connection.
+  - Sessions are listed under **Recent chats**. They're kept in the browser while the Scheduler chat is a preview.
+  - **New chat** asks Digi or Scheduler chat.
+- **Did you know?** (NU-91): Settings > Permissions has a per-role switch, Admin included.
+
+**Steps.** On the QA server, in the `newman-openwebui/deployment/aws` folder, after PR #16 is merged into `feature/latest`:
+1. Check you're on `feature/latest` and get the update. The pull downloads the new image file (about 90 MB).
+   ```bash
+   git branch --show-current          # should print: feature/latest
+   git pull
+   git log --oneline -1               # should show the PR #16 merge
+   ```
+2. Keep the running image, so you can roll back:
+   ```bash
+   docker tag digiworks-portal:release digiworks-portal:before-pr16
+   ```
+3. Load the new image:
+   ```bash
+   docker load -i ../image/digiworks-portal.tar.gz   # prints: Loaded image: digiworks-portal:release
+   ```
+4. Restart with the same profiles as before. Only the portal container is recreated:
+   ```bash
+   docker compose --profile scheduler --profile strands up -d
+   ```
+5. Check the migrations ran (give it about 30 seconds after the restart):
+   ```bash
+   docker compose logs portal | grep migrate
+   # should show: migrate: applied 0021_scheduler_names.sql
+   #              migrate: applied 0022_did_you_know_per_role.sql   (then "migrate: up to date" on later starts)
+   docker compose ps                  # portal, scheduler, strands, postgres and caddy all "Up" (portal "healthy" after about a minute)
+   ```
+6. Check in the browser. Sign in as an Admin and check the following (chat and bookings work as before):
+   - **Scheduler > Timetable**: the week shows Mon to Sun from 7:00am, and the **Week** dropdown next to the room lets you pick **Week 2**.
+   - **Scheduler > Term data**: the table has separate Day, Start time and End time columns, and **Export** offers Excel, CSV and PDF.
+   - **New chat** in the sidebar: it asks **Digi** or **Scheduler chat**.
+   - **Settings > Permissions > Admin**: there's a **Show "Did you know?"** switch.
+
+**Roll back**, if something is wrong. This puts back the previous portal; the two migrations can stay:
+```bash
+docker tag digiworks-portal:before-pr16 digiworks-portal:release
+docker compose --profile scheduler --profile strands up -d
+```
+When everything works, you can remove the saved copy: `docker image rm digiworks-portal:before-pr16`.
 
 ### Earlier update: Term data table, sort, filter, views and export (QA instance only)
 - Portal image, Scheduler > Term data > Classes (NU-82 round 2, NU-99 to NU-112):
