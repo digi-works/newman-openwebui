@@ -34,17 +34,23 @@ docker run -d --name "$PG" --network "$NET" -p "${PG_PORT}:5432" \
   -v "$ROOT/deployment/aws/init:/docker-entrypoint-initdb.d:ro" \
   postgres:16-alpine >/dev/null
 
-for i in $(seq 1 40); do
-  if docker exec "$PG" pg_isready -U postgres -d digi >/dev/null 2>&1; then
+# The official image starts a temporary server for init scripts, then shuts it
+# down. Socket pg_isready succeeds during that window, so wait for init to
+# finish and for the real server to accept TCP connections.
+ready=0
+for i in $(seq 1 60); do
+  if docker logs "$PG" 2>&1 | grep -q "PostgreSQL init process complete" \
+    && docker exec "$PG" pg_isready -h 127.0.0.1 -U postgres -d postgres >/dev/null 2>&1; then
+    ready=1
     break
-  fi
-  if [ "$i" -eq 40 ]; then
-    echo "Postgres did not become ready" >&2
-    docker logs "$PG" >&2 || true
-    exit 1
   fi
   sleep 1
 done
+if [ "$ready" -ne 1 ]; then
+  echo "Postgres did not become ready" >&2
+  docker logs "$PG" >&2 || true
+  exit 1
+fi
 
 docker exec -e PGPASSWORD="$DIGI_PG_SUPERUSER_PASSWORD" "$PG" \
   psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
